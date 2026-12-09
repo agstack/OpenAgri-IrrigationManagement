@@ -1,14 +1,21 @@
-from sqlalchemy import Column, Integer, Float, Date, String
+"""Database models of soil moisture readings and soil types."""
+
+import uuid
+
+from sqlalchemy import Column, Integer, Float, DateTime, String
+from sqlalchemy.dialects.postgresql import UUID
 
 from db.base_class import Base
 
 
 class Dataset(Base):
+    """One soil moisture reading of a dataset: moisture at six depths, rain, temperature and humidity."""
     __tablename__ = "dataset"
 
     id = Column(Integer, primary_key=True)
     dataset_id = Column(String)
-    date = Column(Date)
+    # Date and time of the reading (UTC when it was sent with an offset); see the dataset schema.
+    date = Column(DateTime)
     soil_moisture_10 = Column(Float)
     soil_moisture_20 = Column(Float)
     soil_moisture_30 = Column(Float)
@@ -21,9 +28,11 @@ class Dataset(Base):
 
 
 class SoilTypeValues(Base):
+    """A soil type with its field capacity and wilting point, as shares of the soil volume."""
     __tablename__ = "soil_type_values"
 
-    soil_type = Column(String, primary_key=True, unique=True, nullable=False)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    soil_type = Column(String, unique=True, nullable=False)
 
     field_capacity = Column(Float, nullable=False)
     wilting_point = Column(Float, nullable=False)

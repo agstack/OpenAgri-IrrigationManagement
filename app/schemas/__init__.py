@@ -1,3 +1,5 @@
+"""The request and answer schemas of the API."""
+
 from .eto import *
 from .user import *
 from .token import *

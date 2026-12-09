@@ -1,3 +1,5 @@
+"""The version 1 router, which gathers the routers of the endpoint modules under their prefixes."""
+
 from fastapi import APIRouter
 from .endpoints import login, user, eto, location, dataset
 

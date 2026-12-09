@@ -1,60 +1,65 @@
+"""The service's settings, read from the environment, and the built-in soil types."""
+
 from typing import Optional, Any, List
 
 from password_validator import PasswordValidator
 from pydantic import field_validator, AnyHttpUrl
 from pydantic_settings import BaseSettings
-from os import path, environ
+from os import path
 
-# Format: "soil_type": [default_field_capacity, wilting_point_fraction]
+# Built-in soil types: "soil_type": [field capacity, wilting point], both as shares of the soil volume
+# (m3/m3), the wilting point always below the field capacity. The texture classes use the class averages
+# of Rawls, Brakensiek and Saxton (1982), "Estimation of soil water properties", Transactions of the ASAE
+# 25(5), 1316-1320 (field capacity at -33 kPa, wilting point at -1500 kPa), as tabulated with silt in
+# Mishra et al. (2018), HESS 22, 4935-4957, table B1. Peat and chalk are not texture classes and have no
+# such average: they keep this table's earlier field capacity, and their wilting point is its earlier
+# share of that field capacity (peat 0.40, chalk 0.45) turned into a share of the soil volume.
+# How long to wait for GateKeeper (sign-in, token checks, registration) before giving up, in seconds.
+GATEKEEPER_TIMEOUT_SECONDS = 30
+
 SOIL_WILTING_POINTS = {
-    "sand": [0.12, 0.35],
-    "loamy_sand": [0.16, 0.40],
-    "sandy_loam": [0.22, 0.45],
-    "loam": [0.30, 0.50],
-    "silt_loam": [0.32, 0.50],
-    "silt": [0.32, 0.50],
-    "sandy_clay_loam": [0.34, 0.52],
-    "clay_loam": [0.36, 0.55],
-    "silty_clay_loam": [0.36, 0.55],
-    "sandy_clay": [0.38, 0.58],
-    "silty_clay": [0.40, 0.60],
-    "clay": [0.45, 0.60],
-    "peat": [0.60, 0.40],
-    "chalk": [0.18, 0.45]
-}
-
-INITIAL_KC = {
-    "potato": [0.5, 1.15, 0.75],
-    "sugar_beet": [0.35, 1.2, 0.7]
+    "sand": [0.091, 0.033],
+    "loamy_sand": [0.125, 0.055],
+    "sandy_loam": [0.207, 0.095],
+    "loam": [0.270, 0.117],
+    "silt_loam": [0.330, 0.133],
+    "silt": [0.370, 0.110],
+    "sandy_clay_loam": [0.255, 0.148],
+    "clay_loam": [0.318, 0.197],
+    "silty_clay_loam": [0.366, 0.208],
+    "sandy_clay": [0.339, 0.239],
+    "silty_clay": [0.387, 0.250],
+    "clay": [0.396, 0.272],
+    "peat": [0.60, 0.24],
+    "chalk": [0.18, 0.081]
 }
 
 class Settings(BaseSettings):
-    CORS_ORIGINS: List[AnyHttpUrl] | List[str] = None
+    """Every setting of the service; each can be set by an environment variable of the same name."""
+    CORS_ORIGINS: List[AnyHttpUrl] | List[str] = ["*"]
 
     PROJECT_ROOT: str = path.dirname(path.dirname(path.realpath(__file__)))
 
     POSTGRES_USER: str
     POSTGRES_PASSWORD: str
-    POSTGRES_DB: str
-    POSTGRES_HOST: str
-    POSTGRES_PORT: int
+    POSTGRES_DB: str = "irrigation"
+    POSTGRES_HOST: str = "irrigation_db"
+    POSTGRES_PORT: int = 5432
 
     SQLALCHEMY_DATABASE_URI: Optional[str] = None
 
     @field_validator("SQLALCHEMY_DATABASE_URI", mode="before")
-    def assemble_db_connection(cls, v: Optional[str], values) -> Any:
+    @classmethod
+    def assemble_db_connection(cls, v: Optional[str], info) -> Any:
+        """The database URL: the one given, else one built from the POSTGRES_* settings."""
         if isinstance(v, str):
             return v
-
-        url = "postgresql://{}:{}@{}:{}/{}".format(
-            environ.get("POSTGRES_USER"),
-            environ.get("POSTGRES_PASSWORD"),
-            environ.get("POSTGRES_HOST"),
-            environ.get("POSTGRES_PORT"),
-            environ.get("POSTGRES_DB")
+        # Built from the settings above (defaults included), which are validated before this field.
+        d = info.data
+        return "postgresql://{}:{}@{}:{}/{}".format(
+            d.get("POSTGRES_USER"), d.get("POSTGRES_PASSWORD"), d.get("POSTGRES_HOST"),
+            d.get("POSTGRES_PORT"), d.get("POSTGRES_DB"),
         )
-
-        return url
 
     PASSWORD_SCHEMA_OBJ: PasswordValidator = PasswordValidator()
     PASSWORD_SCHEMA_OBJ \
@@ -65,14 +70,18 @@ class Settings(BaseSettings):
         .has().digits() \
         .has().no().spaces() \
 
-    ACCESS_TOKEN_EXPIRATION_TIME: int
-    REFRESH_TOKEN_EXPIRATION_TIME: int
+    # Token lifetimes in minutes: 4 hours and 30 days.
+    ACCESS_TOKEN_EXPIRATION_TIME: int = 240
+    REFRESH_TOKEN_EXPIRATION_TIME: int = 43200
     JWT_KEY: str
 
     # Thresholds:
     RAIN_THRESHOLD_MM: float = 5
     FIELD_CAPACITY_WINDOW_HOURS: int = 24
     STRESS_THRESHOLD_FRACTION: float = 0.5
+    # With a soil type: the share of the water between field capacity and wilting point that plants can use
+    # before they are stressed (FAO-56's depletion fraction p; 0.5 is commonly used for many crops).
+    SOIL_TYPE_DEPLETION_FRACTION: float = 0.5
     LOW_DOSE_THRESHOLD_MM: float = 5.0
     HIGH_DOSE_THRESHOLD_MM: float = 5.0
     RAIN_ZERO_TOLERANCE: float = 0.1
@@ -91,18 +100,21 @@ class Settings(BaseSettings):
         60: 0.15,
     }
 
-    SERVICE_PORT: int
-    JWT_ALGORITHM: str
+    SERVICE_PORT: int = 8005
+    JWT_ALGORITHM: str = "HS256"
 
     # Gatekeeper info
-    USING_GATEKEEPER: bool
-    GATEKEEPER_BASE_URL: Optional[str] = None
-    GATEKEEPER_USERNAME: str
-    GATEKEEPER_PASSWORD: str
-    SERVICE_NAME: str
+    USING_GATEKEEPER: bool = True
+    GATEKEEPER_BASE_URL: Optional[str] = "http://gatekeeper:8001/"
+    GATEKEEPER_USERNAME: Optional[str] = None
+    GATEKEEPER_PASSWORD: Optional[str] = None
+    SERVICE_NAME: str = "irrigation"
 
-    # Frontend
-    USING_FRONTEND: bool
+    # Outside services; the defaults are the public ones. Open-Meteo gives the ETo history and the weather the nightly
+    # job calculates ETo from; OpenTopoData's EU-DEM 25 m data set confirms a new parcel is in Europe.
+    OPEN_METEO_HISTORICAL_URL: str = "https://historical-forecast-api.open-meteo.com/v1/forecast"
+    OPEN_METEO_FORECAST_URL: str = "https://api.open-meteo.com/v1/forecast"
+    OPENTOPODATA_URL: str = "https://api.opentopodata.org/v1/eudem25m"
 
 
 settings = Settings()

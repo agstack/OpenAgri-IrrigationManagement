@@ -1,18 +1,24 @@
+"""Schemas of locations."""
+
 from typing import List
 
 from pydantic import BaseModel, ConfigDict
 
 class NewLocationWKT(BaseModel):
+    """A parcel boundary in WKT, longitude before latitude; its centre becomes the location."""
     coordinates: str
 
 class LocationCreate(BaseModel):
+    """A location to store: latitude and longitude."""
     latitude: float
     longitude: float
 
 class LocationUpdate(BaseModel):
+    """A change to a location (none are changed; needed by the shared database operations)."""
     pass
 
 class LocationDB(BaseModel):
+    """A stored location, with its id."""
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -20,4 +26,5 @@ class LocationDB(BaseModel):
     longitude: float
 
 class LocationsDB(BaseModel):
+    """Every stored location."""
     locations: List[LocationDB]

@@ -1,6 +1,12 @@
-import datetime
+"""Reference evapotranspiration (ETo): stored per location, or looked up for a parcel or coordinates.
 
-from typing import Literal, Optional, List, Dict
+Optionally multiplied by a crop's coefficient (Kc) at a growth stage.
+"""
+
+import datetime
+import uuid
+
+from typing import Annotated, Literal, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -9,30 +15,108 @@ from api import deps
 import crud
 from api.deps import get_jwt
 
-from schemas import EToResponse, Calculation, Crop, KcStage
-from models import CropKc
-from utils import jsonld_eto_response, fetch_parcel_by_id, fetch_parcel_lat_lon, TimeUnit, fetch_weather_data, fetch_historical_eto_for_location
+from schemas import EToResponse, Calculation, KcStage
+from utils import (
+    FarmCalendarUnavailable,
+    fetch_farm_crop_by_id,
+    fetch_historical_eto_for_location,
+    fetch_parcel_by_id,
+    fetch_parcel_lat_lon,
+    fetch_weather_data,
+    jsonld_eto_response,
+    select_kc_field,
+)
 
 router = APIRouter()
 
-@router.get("/option-types/", response_model=Dict[str, List[str]], dependencies=[Depends(deps.get_jwt)])
-def get_crop_types(
-    db: Session = Depends(deps.get_db)
-):
+# Longest period (in days, both ends included) weather is looked up for in one request: a leap year.
+MAX_PERIOD_DAYS = 366
+
+
+def _latest_date_anywhere() -> datetime.date:
+    """Today's date in the time zone furthest ahead (UTC+14).
+
+    Used as "today" so that no caller's own today is refused as a future date, whatever their time zone.
     """
-    Returns Crop types from DB.
-    Used to populate dropdowns in the frontend.
-    """
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=14)).date()
 
-    crops_query = db.query(CropKc.crop).all()
-    crops_list = [row[0] for row in crops_query]
 
-    stages_list = [stage.value for stage in KcStage]
+def _check_date_order(from_date: datetime.date, to_date: datetime.date) -> None:
+    if from_date > to_date:
+        raise HTTPException(
+            status_code=400,
+            detail="from_date ({}) can't be later than to_date ({}).".format(from_date, to_date)
+        )
 
-    return {
-        "crops": crops_list,
-        "stages": stages_list
-    }
+
+def _check_weather_period(from_date: datetime.date, to_date: datetime.date) -> None:
+    """A period weather can be looked up for: in order, not in the future, at most MAX_PERIOD_DAYS long."""
+    _check_date_order(from_date, to_date)
+
+    if to_date > _latest_date_anywhere():
+        raise HTTPException(
+            status_code=400,
+            detail="to_date ({}) is in the future; weather is only available up to today.".format(to_date)
+        )
+
+    days = (to_date - from_date).days + 1
+    if days > MAX_PERIOD_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail="The period from {} to {} is {} days long; it can be at most {} days.".format(
+                from_date, to_date, days, MAX_PERIOD_DAYS)
+        )
+
+
+def _calculations_from_weather(weather_data: dict) -> List[Calculation]:
+    """ETo per day from a weather service reply (see fetch_weather_data)."""
+    try:
+        return [
+            Calculation(date=wd["date"], value=wd["values"].get("et0_fao_evapotranspiration"))
+            for wd in weather_data["data"]
+        ]
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        # ValueError includes pydantic's ValidationError (e.g. a date or value that isn't one)
+        raise HTTPException(
+            status_code=502,
+            detail="The weather service sent ETo figures that couldn't be read."
+        ) from error
+
+
+def _apply_kc(calculations: List[Calculation], kc_value: Optional[float]) -> None:
+    if kc_value is None:
+        return
+
+    for c in calculations:
+        if c.value is not None:
+            c.value = c.value * kc_value
+
+
+def _resolve_kc_value(access_token: str, crop: Optional[uuid.UUID], stage: Optional[KcStage]) -> Optional[float]:
+    if not crop or not stage:
+        return None
+
+    # Not a transient outage - this deployment has no FarmCalendar integration at all
+    deps.is_using_gatekeeper()
+
+    try:
+        farm_crop = fetch_farm_crop_by_id(access_token=access_token, crop_id=str(crop))
+    except FarmCalendarUnavailable as error:
+        # Without the crop's Kc this can't be the crop's water use; plain ETo under that label would mislead.
+        raise HTTPException(
+            status_code=503,
+            detail="Farm Calendar can't be reached, so the crop's coefficient (Kc) is unknown. "
+                   "Try again in a moment, or choose no crop to see ETo."
+        ) from error
+
+    if farm_crop is None:
+        raise HTTPException(404, f"No crop found in FarmCalendar with id {crop}")
+
+    kc_value = select_kc_field(farm_crop, stage)
+    if kc_value is None:
+        raise HTTPException(404, f"No KC coefficient set for crop {crop}, stage {stage}")
+
+    return kc_value
 
 
 @router.get("/get-calculations/{location_id}/from/{from_date}/to/{to_date}/", dependencies=[Depends(get_jwt)])
@@ -40,20 +124,14 @@ def get_calculations(
     location_id: int,
     from_date: datetime.date,
     to_date: datetime.date,
-    db: Session = Depends(deps.get_db),
-    crop: Optional[Crop] = None,
+    db: Annotated[Session, Depends(deps.get_db)],
+    access_token: Annotated[str, Depends(get_jwt)],
+    crop: Optional[uuid.UUID] = None,
     stage: Optional[KcStage] = None,
     formatting: Literal["JSON", "JSON-LD"] = "JSON"
 ):
-    """
-    Returns ETo calculations for the requested days
-    """
-
-    if from_date > to_date:
-        raise HTTPException(
-            status_code=400,
-            detail="Error, from date can't be later than to date"
-        )
+    """Returns ETo calculations for the requested days."""
+    _check_date_order(from_date, to_date)
 
     location_db = crud.location.get(db=db, id=location_id)
 
@@ -63,19 +141,7 @@ def get_calculations(
             detail="Error, location with ID:{} does not exist.".format(location_id)
         )
 
-    kc_value = None
-    if crop and stage:
-        kc_row = db.query(CropKc).filter(CropKc.crop == crop.value).first()
-        if kc_row is None:
-            raise HTTPException(404, f"No KC coefficients found for crop {crop}")
-
-        if stage == KcStage.kc_init:
-            kc_value = kc_row.kc_init
-        elif stage == KcStage.kc_mid:
-            kc_value = kc_row.kc_mid
-        elif stage == KcStage.kc_end:
-            kc_value = kc_row.kc_end
-
+    kc_value = _resolve_kc_value(access_token=access_token, crop=crop, stage=stage)
 
     eto_response = EToResponse(
             calculations=crud.eto.get_calculations(
@@ -86,18 +152,11 @@ def get_calculations(
             )
         )
 
-    if kc_value is not None:
-        calculations = eto_response.calculations
-
-        for c in calculations:
-            if c.value is not None:
-                c.value = c.value * kc_value
+    _apply_kc(eto_response.calculations, kc_value)
 
     if formatting.lower() == "json":
         return eto_response
-    else:
-        jsonld_response = jsonld_eto_response(eto_response)
-        return jsonld_response
+    return jsonld_eto_response(eto_response)
 
 
 @router.get("/calculate-gk/")
@@ -105,21 +164,16 @@ def calculate_eto_via_gk(
         parcel_id: str,
         from_date: datetime.date,
         to_date: datetime.date,
-        access_token: str = Depends(get_jwt),
-        db: Session = Depends(deps.get_db),
-        crop: Optional[Crop] = None,
+        access_token: Annotated[str, Depends(get_jwt)],
+        crop: Optional[uuid.UUID] = None,
         stage: Optional[KcStage] = None,
         formatting: Literal["JSON", "JSON-LD"] = "JSON"
 ):
-    """
-    Returns requested ETo calculations based on FC farm parcel and date interval
-    """
+    """Returns requested ETo calculations based on FC farm parcel and date interval.
 
-    if from_date > to_date:
-        raise HTTPException(
-            status_code=400,
-            detail="from_date must be later than to_date, from_date: {} | to_date: {}".format(from_date, to_date)
-        )
+    At most 366 days, up to today.
+    """
+    _check_weather_period(from_date, to_date)
 
     parcel_fc = fetch_parcel_by_id(access_token=access_token, parcel_id=parcel_id)
 
@@ -136,47 +190,15 @@ def calculate_eto_via_gk(
         variables=["et0_fao_evapotranspiration"]
     )
 
-    if not weather_data:
-        raise HTTPException(
-            status_code=400,
-            detail="Error during weather data fetch, none found"
-        )
+    kc_value = _resolve_kc_value(access_token=access_token, crop=crop, stage=stage)
 
-    kc_value = None
-    if crop and stage:
-        kc_row = db.query(CropKc).filter(CropKc.crop == crop.value).first()
-        if kc_row is None:
-            raise HTTPException(404, f"No KC coefficients found for crop {crop}")
+    response_json = EToResponse(calculations=_calculations_from_weather(weather_data))
 
-        if stage == KcStage.kc_init:
-            kc_value = kc_row.kc_init
-        elif stage == KcStage.kc_mid:
-            kc_value = kc_row.kc_mid
-        elif stage == KcStage.kc_end:
-            kc_value = kc_row.kc_end
-
-
-    response_json = EToResponse(
-        calculations=[
-            Calculation(
-                date=wd["date"],
-                value=wd["values"]["et0_fao_evapotranspiration"]
-            ) for wd in weather_data["data"]
-        ]
-    )
-
-    if kc_value is not None:
-        calculations = response_json.calculations
-
-        for c in calculations:
-            if c.value is not None:
-                c.value = c.value * kc_value
+    _apply_kc(response_json.calculations, kc_value)
 
     if formatting.lower() == "json":
         return response_json
-    else:
-        jsonld_response = jsonld_eto_response(response_json)
-        return jsonld_response
+    return jsonld_eto_response(response_json)
 
 
 @router.get("/calculate-coordinates/", dependencies=[Depends(get_jwt)])
@@ -185,22 +207,13 @@ def calculate_eto_by_coordinates(
         longitude: float,
         from_date: datetime.date,
         to_date: datetime.date,
-        db: Session = Depends(deps.get_db),
-        access_token: str = Depends(get_jwt),
-        crop: Optional[Crop] = None,
+        access_token: Annotated[str, Depends(get_jwt)],
+        crop: Optional[uuid.UUID] = None,
         stage: Optional[KcStage] = None,
         formatting: Literal["JSON", "JSON-LD"] = "JSON"
 ):
-    """
-    Returns ETo calculations for specific coordinates on demand.
-    """
-
-    if from_date > to_date:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Error: from_date ({from_date}) cannot be later than to_date ({to_date})"
-        )
-
+    """Returns ETo calculations for specific coordinates on demand (at most 366 days, up to today)."""
+    _check_weather_period(from_date, to_date)
 
     weather_data = fetch_weather_data(
         latitude=latitude,
@@ -211,60 +224,38 @@ def calculate_eto_by_coordinates(
         variables=["et0_fao_evapotranspiration"]
     )
 
-    if not weather_data or "data" not in weather_data:
-        raise HTTPException(
-            status_code=404,
-            detail="No weather data found for these coordinates/dates."
-        )
+    kc_value = _resolve_kc_value(access_token=access_token, crop=crop, stage=stage)
 
-    kc_value = None
-    if crop and stage:
-        kc_row = db.query(CropKc).filter(CropKc.crop == crop.value).first()
-        if kc_row is None:
-            raise HTTPException(404, f"No KC coefficients found for crop {crop}")
-
-        if stage == KcStage.kc_init:
-            kc_value = kc_row.kc_init
-        elif stage == KcStage.kc_mid:
-            kc_value = kc_row.kc_mid
-        elif stage == KcStage.kc_end:
-            kc_value = kc_row.kc_end
-
-
-    calculations = []
-    for wd in weather_data["data"]:
-        val = wd["values"].get("et0_fao_evapotranspiration")
-
-        if val is not None and kc_value is not None:
-            val = val * kc_value
-
-        calculations.append(Calculation(date=wd["date"], value=val))
+    calculations = _calculations_from_weather(weather_data)
+    _apply_kc(calculations, kc_value)
 
     response_obj = EToResponse(calculations=calculations)
 
     if formatting.lower() == "json":
         return response_obj
-    else:
-        return jsonld_eto_response(response_obj)
+    return jsonld_eto_response(response_obj)
 
 
-@router.get("/fetch-and-store-eto/", dependencies=[Depends(get_jwt)])
+@router.get("/fetch-and-store-eto/")
 def fetch_and_store_eto(
     location_id: int,
     latitude: float,
     longitude: float,
     from_date: datetime.date,
     to_date: datetime.date,
-    db: Session = Depends(deps.get_db),
-    crop: Optional[Crop] = None,
+    db: Annotated[Session, Depends(deps.get_db)],
+    access_token: Annotated[str, Depends(get_jwt)],
+    crop: Optional[uuid.UUID] = None,
     stage: Optional[KcStage] = None,
     formatting: Literal["JSON", "JSON-LD"] = "JSON"
 ):
-    if from_date > to_date:
-        raise HTTPException(
-            status_code=400,
-            detail=f"from_date must be later than to_date, from_date: {from_date} | to_date: {to_date}"
-        )
+    """Returns a location's ETo for the requested days, fetching the days not stored yet from Open-Meteo.
+
+    The fetched days are stored for the next request. At most 366 days, up to today.
+    """
+    _check_weather_period(from_date, to_date)
+
+    kc_value = _resolve_kc_value(access_token=access_token, crop=crop, stage=stage)
 
     response_json = fetch_historical_eto_for_location(
         location_id=location_id,
@@ -273,8 +264,7 @@ def fetch_and_store_eto(
         from_date=from_date,
         to_date=to_date,
         db=db,
-        crop=crop,
-        stage=stage
+        kc_value=kc_value
     )
 
     if response_json is None:
@@ -285,5 +275,4 @@ def fetch_and_store_eto(
 
     if formatting.lower() == "json":
         return response_json
-    else:
-        return jsonld_eto_response(response_json)
+    return jsonld_eto_response(response_json)

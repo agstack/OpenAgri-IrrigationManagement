@@ -84,7 +84,7 @@ curl -X GET   "http://localhost:8004/api/v1/eto/get-calculations/${LOCATION_ID}/
 
 ## 4) Plotting the Result
 
-An [example script](calculate_eto.py) that implements the above flow and plots the results can be found here: `eto_pipeline.py`.
+An [example script](calculate_eto.py) implements the above flow; with `--plot` it plots the results (`eto_plot.png`).
 
 ### What the graph shows
 - **X-axis:** Dates (formatted **MM-DD**).
