@@ -1,23 +1,23 @@
 fastapi==0.165.2
-uvicorn[standard]==0.53.0 # ASGI server; FastAPI no longer installs it itself
-python-multipart==0.0.32 # Form data (the sign-in form without GateKeeper); FastAPI no longer installs it itself
-alembic==1.13.1 # DB migrations
-requests==2.33.1 # Readable HTTP; 2.34 breaks requests-cache 1.2.1 (Open-Meteo calls)
-psycopg2==2.9.9 # PSQL driver
-pydantic-settings==2.2.1 # Pydantic settings options [donated to the python-org, not part of the main package anymore]
+uvicorn[standard]==0.55.0 # ASGI server; FastAPI no longer installs it itself
+python-multipart==0.0.34 # Form data (the sign-in form without GateKeeper); FastAPI no longer installs it itself
+alembic==1.20.1 # DB migrations
+requests==2.34.2 # Readable HTTP; 2.34 breaks requests-cache 1.2.1 (Open-Meteo calls)
+psycopg2==2.9.13 # PSQL driver
+pydantic-settings==2.16.4 # Pydantic settings options [donated to the python-org, not part of the main package anymore]
 PyJWT==2.15.1 # Instead of jose (has a CVE)
 ETo==1.1.2 # 1.1.0 calls numpy.in1d, which numpy 2.4 removed, so the nightly ETo job failed
-APScheduler==3.10.4
+APScheduler==3.11.3
 password-validator==1.0 # Enforceable rules for passwords
-passlib==1.7.4 # For password managment
+passlib==1.9.6 # For password managment
 argon2_cffi==23.1.0 # Backend for Argon encryption
 pandas==2.2.3 # Don't update to 3.0.0 because the ETo lib will stop working
 python-dotenv==1.2.4
-shapely==2.0.6
-httpx==0.28.1 # Testing module
+shapely==2.2.0
+httpx==0.29.0 # Testing module
 pytest==9.2.0 # Testing module
 pytest-dotenv==0.5.2 # Testing module
 
-openmeteo-requests==1.3.0
-requests-cache==1.2.1
+openmeteo-requests==1.7.6
+requests-cache==1.3.3
 retry-requests==2.0.0
