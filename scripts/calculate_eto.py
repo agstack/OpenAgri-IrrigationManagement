@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-eto_pipeline.py
+"""Example: create a parcel and fetch and plot its ETo, with the Irrigation service's API.
 
 Creates a parcel (WKT) in the Irrigation service, picks the first location,
 retrieves ETo calculations for a date range, and plots the results.
@@ -18,7 +17,7 @@ import argparse
 import json
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import requests
 import matplotlib.pyplot as plt
@@ -38,7 +37,7 @@ def pretty(obj: Any, limit: int = 1000) -> str:
     """Human-friendly JSON printer with length cap."""
     try:
         s = json.dumps(obj, indent=2, ensure_ascii=False)
-    except Exception:
+    except (TypeError, ValueError):
         s = str(obj)
     return (s[:limit] + " ...") if len(s) > limit else s
 
@@ -48,38 +47,37 @@ def parse_iso_date(d: str) -> datetime:
         if len(d) >= 19 and d[4] == "-" and d[7] == "-" and d[10] == "T":
             return datetime.fromisoformat(d.replace("Z", "+00:00")).replace(tzinfo=None)
         return datetime.strptime(d[:10], "%Y-%m-%d")
-    except Exception:
+    except ValueError:
         return datetime.strptime(d[:10], "%Y-%m-%d")
 
 # ---- API wrappers ------------------------------------------------------------
 
 def create_parcel(base_url: str, token: str, wkt: str) -> Dict[str, Any]:
-    """
-    Create parcel by WKT.
-    POST /api/v1/location/parcel-wkt/
-    Body: {"coordinates": "<WKT POLYGON>"}
+    """Create parcel by WKT.
+
+    POST /api/v1/location/parcel-wkt/ Body: {"coordinates": "<WKT POLYGON>"}
     """
     url = f"{base_url.rstrip('/')}/api/v1/location/parcel-wkt/"
     body = {"coordinates": wkt}
     resp = requests.post(url, headers=headers(token), data=json.dumps(body), timeout=60)
     try:
         data = resp.json()
-    except Exception:
+    except ValueError:
         data = {"raw": resp.text}
     if resp.status_code >= 400:
         raise RuntimeError(f"Create parcel failed ({resp.status_code}): {pretty(data)}")
     return data
 
 def list_locations(base_url: str, token: str) -> List[Dict[str, Any]]:
-    """
-    List all locations.
+    """List all locations.
+
     GET /api/v1/location/
     """
     url = f"{base_url.rstrip('/')}/api/v1/location/"
     resp = requests.get(url, headers=headers(token), timeout=60)
     try:
         data = resp.json()
-    except Exception:
+    except ValueError:
         data = []
     if resp.status_code >= 400:
         raise RuntimeError(f"List locations failed ({resp.status_code}): {pretty(data)}")
@@ -92,8 +90,8 @@ def list_locations(base_url: str, token: str) -> List[Dict[str, Any]]:
     return []
 
 def get_eto_calculations(base_url: str, token: str, location_id: str, from_date: str, to_date: str) -> Dict[str, Any]:
-    """
-    Fetch ETo time series for a location in a given date range.
+    """Fetch ETo time series for a location in a given date range.
+
     GET /api/v1/eto/get-calculations/{location_id}/from/{from_date}/to/{to_date}/
     """
     path = f"/api/v1/eto/get-calculations/{location_id}/from/{from_date}/to/{to_date}/"
@@ -101,7 +99,7 @@ def get_eto_calculations(base_url: str, token: str, location_id: str, from_date:
     resp = requests.get(url, headers=headers(token), timeout=60)
     try:
         data = resp.json()
-    except Exception:
+    except ValueError:
         data = {"raw": resp.text}
     if resp.status_code >= 400:
         raise RuntimeError(f"ETo calculations failed ({resp.status_code}): {pretty(data)}")
@@ -110,7 +108,8 @@ def get_eto_calculations(base_url: str, token: str, location_id: str, from_date:
 # ---- Parsing & plotting ------------------------------------------------------
 
 def extract_eto_series(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """
+    """The ETo values of an answer as a series sorted by date.
+
     Given {"calculations":[{"date":"YYYY-MM-DD","value":float}, ...]},
     return sorted series: [{"date": datetime, "value": float}, ...]
     """
@@ -125,17 +124,17 @@ def extract_eto_series(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         try:
             series.append({"date": parse_iso_date(str(d)), "value": float(v)})
-        except Exception:
+        except (TypeError, ValueError):
             continue
     series.sort(key=lambda x: x["date"])
     return series
 
 def plot_eto(series: List[Dict[str, Any]], outfile: str = "eto_plot.png") -> None:
-    """
-    Plot ETo vs date:
-      - x-axis labeled as MM-DD (no year)
-      - show ALL dates as ticks
-      - annotate each point as (MM-DD, value)
+    """Plot ETo vs date.
+
+    - x-axis labeled as MM-DD (no year)
+    - show ALL dates as ticks
+    - annotate each point as (MM-DD, value)
     """
     if not series:
         print("No ETo data to plot.")
@@ -154,7 +153,7 @@ def plot_eto(series: List[Dict[str, Any]], outfile: str = "eto_plot.png") -> Non
     plt.xticks(rotation=45, ha='right', fontsize=8)
 
     # Annotate each point as (MM-DD, value)
-    for d, y in zip(dates, vals):
+    for d, y in zip(dates, vals, strict=True):
         ax.annotate(
             f"({d:%m-%d}, {y:.2f})",
             xy=(d, y),
@@ -176,13 +175,15 @@ def plot_eto(series: List[Dict[str, Any]], outfile: str = "eto_plot.png") -> Non
 # ---- Main -------------------------------------------------------------------
 
 def main():
-    parser = argparse.ArgumentParser(description="Create parcel (WKT), pick first location, fetch and plot ETo calculations.")
+    """Creates a parcel, takes the first location, fetches its ETo for the dates given and plots it with --plot."""
+    parser = argparse.ArgumentParser(
+        description="Create parcel (WKT), pick first location, fetch and plot ETo calculations.")
     parser.add_argument("--base-url", required=True, help="Service base URL (e.g., https://irm.test.horizon-openagri.eu)")
     parser.add_argument("--token", required=True, help="JWT Bearer token")
     parser.add_argument("--wkt", required=True, help="WKT POLYGON string used to create a parcel")
     parser.add_argument("--from-date", required=True, help="From date (YYYY-MM-DD)")
     parser.add_argument("--to-date", required=True, help="To date (YYYY-MM-DD)")
-    parser.add_argument("--plot", action="store_true", help="Skip plotting if set")
+    parser.add_argument("--plot", action="store_true", help="Plot the ETo values (eto_plot.png)")
     args = parser.parse_args()
 
     # 1) Create a parcel from WKT POLYGON
@@ -212,13 +213,13 @@ def main():
     if args.plot:
         plot_eto(series, outfile="eto_plot.png")
     else:
-        print("Plotting skipped (--no-plot).")
+        print("Plotting skipped (use --plot to enable).")
 
     print("\nDone.")
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:
+    except (RuntimeError, ValueError, requests.RequestException) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)

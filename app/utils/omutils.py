@@ -1,4 +1,7 @@
+"""Open-Meteo: the ETo history of a location, fetched for the days not stored yet."""
+
 import datetime
+import logging
 from datetime import timezone, timedelta
 from typing import Optional
 
@@ -8,8 +11,10 @@ from retry_requests import retry
 from sqlalchemy.orm import Session
 
 import crud
-from schemas import EToResponse, Calculation, EtoCreate, Crop, KcStage
-from models import CropKc
+from core.config import settings
+from schemas import EToResponse, Calculation, EtoCreate
+
+logger = logging.getLogger(__name__)
 
 cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
 retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
@@ -23,21 +28,13 @@ def fetch_historical_eto_for_location(
         from_date: datetime.date,
         to_date: datetime.date,
         db: Session,
-        crop: Optional[Crop] = None,
-        stage: Optional[KcStage] = None,
+        kc_value: Optional[float] = None,
 ) -> Optional[EToResponse]:
+    """A location's ETo for every day of a period, multiplied by `kc_value` when given.
 
-    kc_value = None
-    if crop and stage:
-        kc_row = db.query(CropKc).filter(CropKc.crop == crop.value).first()
-        if kc_row:
-            if stage == KcStage.kc_init:
-                kc_value = kc_row.kc_init
-            elif stage == KcStage.kc_mid:
-                kc_value = kc_row.kc_mid
-            elif stage == KcStage.kc_end:
-                kc_value = kc_row.kc_end
-
+    Days not stored yet are fetched from Open-Meteo and stored. None (and the cause in the log) when they can't be
+    fetched or stored.
+    """
     existing_db_records = crud.eto.get_calculations(
         db=db,
         from_date=from_date,
@@ -56,7 +53,7 @@ def fetch_historical_eto_for_location(
         fetch_start = min(missing_dates)
         fetch_end = max(missing_dates)
 
-        url = "https://historical-forecast-api.open-meteo.com/v1/forecast"
+        url = settings.OPEN_METEO_HISTORICAL_URL
         params = {
             "latitude": latitude,
             "longitude": longitude,
@@ -97,7 +94,9 @@ def fetch_historical_eto_for_location(
                 if created_records is None:
                     return None
 
-        except Exception as e:
+        except Exception:
+            logger.exception("Couldn't fetch or save the ETo of location %s from %s to %s.",
+                             location_id, fetch_start, fetch_end)
             return None
 
     calculations_list = []

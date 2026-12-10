@@ -1,7 +1,10 @@
+"""The soil moisture analysis: rain and irrigation events, field capacity, stress and saturation."""
+
+import logging
 from typing import List, Dict, Union, Tuple, Optional
 
 from schemas import Dataset as DatasetScheme
-from schemas import DatasetAnalysis, IrrigationDatapoints, DataPoints, SoilTypes
+from schemas import DatasetAnalysis, IrrigationDatapoints, DataPoints
 
 from datetime import datetime
 
@@ -14,14 +17,16 @@ import numpy as np
 
 import re
 
+logger = logging.getLogger(__name__)
+
 _SM_PATTERN = re.compile(r'(?i)soil.?moisture.?(\d+)', re.IGNORECASE)
 
 _NUMBERED_DEPTH_MAP = {1: 10, 2: 30, 3: 40, 4: 50, 5: 20, 6: 60}
 
 def _extract_sm_cols(df: pd.DataFrame) -> Dict[int, str]:
-    """
-    Return {depth_int: column_name} for every soil moisture column in df,
-    regardless of the naming convention used by model_dump().
+    """Return {depth_int: column_name} for every soil moisture column in df.
+
+    Works regardless of the naming convention used by model_dump().
 
     Matches all of: soil_moisture_10, soilMoisture10, Soil_Moisture_10,
                     soil_moisture_10cm, Soil Moisture 10cm (%), ...
@@ -31,10 +36,7 @@ def _extract_sm_cols(df: pd.DataFrame) -> Dict[int, str]:
         m = _SM_PATTERN.search(str(col))
         if m:
             raw_num = int(m.group(1))
-            if raw_num in _NUMBERED_DEPTH_MAP and raw_num <= 6:
-                depth = _NUMBERED_DEPTH_MAP[raw_num]
-            else:
-                depth = raw_num
+            depth = _NUMBERED_DEPTH_MAP[raw_num] if raw_num in _NUMBERED_DEPTH_MAP and raw_num <= 6 else raw_num
             result[depth] = col
 
     return result
@@ -50,8 +52,7 @@ def _replace_zero_sm_with_nan(df: pd.DataFrame) -> pd.DataFrame:
 
 def _is_cumulative_rain(rain_series: pd.Series,
                         cumulative_threshold: float = 0.90) -> bool:
-    """
-    Auto-detect whether the rain column is a cumulative tipping-bucket counter.
+    """Auto-detect whether the rain column is a cumulative tipping-bucket counter.
 
     A cumulative counter broadcasts the same value repeatedly between tips.
     If >= `cumulative_threshold` fraction of non-zero readings have diff == 0
@@ -65,16 +66,19 @@ def _is_cumulative_rain(rain_series: pd.Series,
 
 
 def decode_tipping_bucket_rain(rain_series: pd.Series) -> pd.Series:
-    """
-    Convert a cumulative tipping-bucket counter into per-interval increments.
-    """
+    """Convert a cumulative tipping-bucket counter into per-interval increments."""
     increments = rain_series.diff().clip(lower=0)
     increments.iloc[0] = 0
     return increments
 
 
 def preprocess_dataset(data: List[DatasetScheme]) -> pd.DataFrame:
-    """Standard preprocessing: convert to DataFrame, set timestamp index, fill missing rain."""
+    """Standard preprocessing: convert to DataFrame, set timestamp index, fill missing rain.
+
+    Every reading is kept, however many there are per day; per-day figures are aggregated later
+    (rain summed, soil moisture averaged). Only readings with exactly the same time are duplicates
+    (e.g. a file uploaded twice): the one that comes last in `data` is kept.
+    """
     data_dict = [item.model_dump() for item in data]
     df = pd.DataFrame(data_dict)
 
@@ -82,7 +86,8 @@ def preprocess_dataset(data: List[DatasetScheme]) -> pd.DataFrame:
     df['timestamp'] = pd.to_datetime(df['timestamp'])
     df.set_index('timestamp', inplace=True)
 
-    df.sort_index(inplace=True)
+    # A stable sort keeps duplicates in their given order, so 'last' is the one given last.
+    df.sort_index(inplace=True, kind='stable')
     df = df[~df.index.duplicated(keep='last')]
 
     df = _replace_zero_sm_with_nan(df)
@@ -90,18 +95,16 @@ def preprocess_dataset(data: List[DatasetScheme]) -> pd.DataFrame:
     df['rain'] = df['rain'].fillna(0)
 
     if _is_cumulative_rain(df['rain']):
-        print("Rain column detected as cumulative tipping-bucket — decoding to increments.")
+        logger.info("Rain column detected as cumulative tipping-bucket — decoding to increments.")
         df['rain'] = decode_tipping_bucket_rain(df['rain'])
     else:
-        print("Rain column detected as per-interval increments — no decoding needed.")
+        logger.info("Rain column detected as per-interval increments — no decoding needed.")
 
     return df
 
 
 def weighted_average(values: List[Tuple[int, float]], weights: Dict[int, float]) -> Optional[float]:
-    """
-    Compute weighted average across depths given [(depth, value), ...].
-    """
+    """Compute weighted average across depths given [(depth, value), ...]."""
     total, weight_sum = 0.0, 0.0
     for depth, val in values:
         if depth in weights and val is not None and pd.notna(val):
@@ -113,9 +116,9 @@ def weighted_average(values: List[Tuple[int, float]], weights: Dict[int, float])
 def _log_active_depths(sm_cols: Dict[int, str], df: pd.DataFrame) -> None:
     active = [col for col in sm_cols.values() if df[col].notna().any()]
     missing = [col for col in sm_cols.values() if not df[col].notna().any()]
-    print(f"Active soil moisture depths : {active}")
+    logger.info("Active soil moisture depths : %s", active)
     if missing:
-        print(f"Depths with no data (all NaN): {missing} - excluded from calculations")
+        logger.info("Depths with no data (all NaN): %s - excluded from calculations", missing)
 
 
 def calculate_field_capacity(
@@ -124,11 +127,13 @@ def calculate_field_capacity(
     time_window_hours=settings.FIELD_CAPACITY_WINDOW_HOURS,
     rain_zero_tolerance=settings.RAIN_ZERO_TOLERANCE
 ) -> Union[float, None]:
-    """Calculates weighted field capacity using daily rain totals."""
+    """Calculates weighted field capacity from the peak soil moisture after each large enough rain event.
 
+    A rain event is a run of consecutive rainy readings, its rain the sum of theirs.
+    """
     sm_cols = _extract_sm_cols(df)
     if not sm_cols:
-        print("WARNING: No soil moisture columns detected. Check schema field names.")
+        logger.warning("No soil moisture columns detected. Check schema field names.")
         return None
 
     _log_active_depths(sm_cols, df)
@@ -163,9 +168,9 @@ def calculate_field_capacity(
                 field_capacity_candidates[col].append(float(valid.max()))
 
     if not any(field_capacity_candidates.values()):
-        print(
-            "WARNING: No qualifying rain events found for field capacity calculation. "
-            f"Current RAIN_THRESHOLD_MM={rain_threshold_mm}. Consider lowering it."
+        logger.warning(
+            "No qualifying rain events found for field capacity calculation. "
+            "Current RAIN_THRESHOLD_MM=%s. Consider lowering it.", rain_threshold_mm
         )
         return None
 
@@ -199,22 +204,29 @@ def detect_weighted_moisture(df: pd.DataFrame) -> pd.Series:
 
     moisture_values = df[soil_cols].div(100)
     weighted_sum = moisture_values.mul(weights, axis=1).sum(axis=1)
-    weighted_avg = weighted_sum / weights.sum()  # normalize to present depths only
-    return weighted_avg
+    # Normalise each reading to the depths it actually has: a depth missing from one reading must not
+    # pull that reading (and the day's average) down. A reading with no depth at all becomes NaN.
+    present_weight = moisture_values.notna().mul(weights, axis=1).sum(axis=1)
+    return weighted_sum / present_weight.where(present_weight > 0)
 
 
-def detect_irrigation_from_sm_resposne(
+def detect_irrigation_from_sm_response(
         df: pd.DataFrame,
         daily_rain: pd.Series,
         high_dose_threshold_mm: float,
         sm_jump_pct: float = settings.SM_IRRIGATION_JUMP_PCT,
         gauge_blackout_days: int = settings.SM_GAUGE_BLACKOUT_DAYS,
 ) -> pd.Series:
+    """Days the weighted soil moisture rose by at least `sm_jump_pct` points without rain.
 
+    Days with heavy rain on the gauge, and the following `gauge_blackout_days`, are left out, so this finds
+    irrigation the rain gauge didn't catch. Returns each such day's rise.
+    """
     weighted_moisture = detect_weighted_moisture(df)
     if weighted_moisture.empty:
         return pd.Series(dtype=float)
 
+    # One value per day, the mean of that day's readings, however many there are.
     daily_sm = (weighted_moisture * 100).resample('1D').mean()
     daily_sm_rise = daily_sm.diff()
 
@@ -251,6 +263,7 @@ def detect_weighted_oversaturation(df: pd.DataFrame, weighted_fc: float) -> List
 def suggest_wilting_point_fraction(df: pd.DataFrame,
                                    field_capacity: float,
                                    baseline_wp_fraction: float = 0.5) -> float:
+    """A wilting point as a share of field capacity, lowered below the baseline when the soil got drier."""
     if field_capacity is None or field_capacity == 0:
         return baseline_wp_fraction
 
@@ -288,14 +301,60 @@ def suggest_stress_threshold_fraction(df: pd.DataFrame,
     return round(suggested_fraction + 0.02, 2)
 
 
+def usable_soil_type(field_capacity: Optional[float], wilting_point: Optional[float]) -> bool:
+    """A soil type's values can be used when both are given and the wilting point is below the field capacity."""
+    return (field_capacity is not None and wilting_point is not None
+            and 0 < wilting_point < field_capacity)
+
+
+def root_zone_thresholds(df: pd.DataFrame,
+                         measured_fc: Optional[float],
+                         field_capacity: Optional[float] = None,
+                         wilting_point: Optional[float] = None) -> Tuple[float, float, float, float, bool]:
+    """The root zone's field capacity, wilting point and stress level, as shares of the soil volume.
+
+    Also the stress level as a share of field capacity, and whether the soil type was used.
+
+    Field capacity is the one measured from the readings (the moisture after rain has drained) whenever
+    they allow it: sensors are not always calibrated to the true water content, and a measured value keeps
+    all three thresholds on the sensor's own scale. Without one, the soil type's field capacity is used.
+
+    With a soil type, the wilting point keeps the soil type's ratio to field capacity, and the stress level
+    lies where plants have used SOIL_TYPE_DEPLETION_FRACTION of the water between the two (FAO-56: readily
+    available water = p x total available water). Without a usable soil type, both are estimated from the
+    driest readings.
+    """
+    soil_used = usable_soil_type(field_capacity, wilting_point)
+    if measured_fc is not None:
+        weighted_fc = measured_fc
+    elif soil_used:
+        weighted_fc = cast(float, field_capacity)
+    else:
+        return 0.0, 0.0, 0.0, settings.STRESS_THRESHOLD_FRACTION, False
+
+    if weighted_fc <= 0:
+        return 0.0, 0.0, 0.0, settings.STRESS_THRESHOLD_FRACTION, False
+
+    if soil_used:
+        wp_fraction = cast(float, wilting_point) / cast(float, field_capacity)
+        stress_fraction = 1 - settings.SOIL_TYPE_DEPLETION_FRACTION * (1 - wp_fraction)
+    else:
+        wp_fraction = suggest_wilting_point_fraction(df, weighted_fc, 0.5)
+        stress_fraction = suggest_stress_threshold_fraction(df, weighted_fc, wp_fraction)
+
+    return weighted_fc, weighted_fc * wp_fraction, weighted_fc * stress_fraction, stress_fraction, soil_used
+
+
 def calculate_soil_analysis_metrics(dataset: List[DatasetScheme],
                                     field_capacity: Optional[float] = None,
                                     wilting_point: Optional[float] = None) -> DatasetAnalysis:
+    """The full analysis of a dataset's readings, with a soil type's limits when given."""
     df = preprocess_dataset(dataset)
 
     start_date = df.index.min().isoformat()
     end_date = df.index.max().isoformat()
 
+    # Rain per calendar day: the sum of that day's readings (already per-interval amounts).
     daily_rain = df['rain'].resample("1D").sum()
 
     irrigation_series = daily_rain[
@@ -309,7 +368,7 @@ def calculate_soil_analysis_metrics(dataset: List[DatasetScheme],
     precipitation_events_dates = [d.isoformat() for d in precipitation_series.index]
 
     gauge_high_dose = daily_rain[daily_rain >= settings.HIGH_DOSE_THRESHOLD_MM]
-    sm_detected = detect_irrigation_from_sm_resposne(
+    sm_detected = detect_irrigation_from_sm_response(
         df,
         daily_rain,
         high_dose_threshold_mm=settings.HIGH_DOSE_THRESHOLD_MM,
@@ -323,32 +382,13 @@ def calculate_soil_analysis_metrics(dataset: List[DatasetScheme],
 
 
     calculated_fc = calculate_field_capacity(df)
-
-    weighted_fc = 0.0
-    stress_level = 0.0
-    wilting_point_val = 0.0
-    stress_threshold_fraction = settings.STRESS_THRESHOLD_FRACTION
-
-    if calculated_fc is not None:
-        weighted_fc = calculated_fc
-    elif field_capacity is not None:
-        weighted_fc = field_capacity
-
-    if weighted_fc > 0:
-        if wilting_point is not None and wilting_point > 0:
-            baseline_wp_fraction = wilting_point / weighted_fc
-        else:
-            baseline_wp_fraction = 0.5
-
-        wp_fraction = suggest_wilting_point_fraction(df, weighted_fc, baseline_wp_fraction)
-        wilting_point_val = weighted_fc * wp_fraction
-
-        stress_threshold_fraction = suggest_stress_threshold_fraction(df, weighted_fc, wp_fraction)
-        stress_level = weighted_fc * stress_threshold_fraction
+    weighted_fc, wilting_point_val, stress_level, stress_threshold_fraction, soil_type_used = \
+        root_zone_thresholds(df, calculated_fc, field_capacity, wilting_point)
 
     oversaturation_dates = detect_weighted_oversaturation(df, weighted_fc)
     stress_dates = detect_weighted_stress_days(df, weighted_fc, stress_threshold_fraction)
 
+    # A day counts once, however many of its readings were above field capacity or below the stress level.
     distinct_saturation_dates = sorted({
         datetime(d.year, d.month, d.day) for d in oversaturation_dates
     })
@@ -368,6 +408,8 @@ def calculate_soil_analysis_metrics(dataset: List[DatasetScheme],
         field_capacity=weighted_fc if weighted_fc is not None else 0.0,
         wilting_point=round(wilting_point_val, 4),
         stress_level=round(stress_level, 4),
+        field_capacity_measured=calculated_fc is not None,
+        soil_type_used=soil_type_used,
         number_of_saturation_days=len(distinct_saturation_dates),
         saturation_dates=distinct_saturation_dates,
         no_of_stress_days=len(distinct_stress_dates),
@@ -378,12 +420,13 @@ def calculate_soil_analysis_metrics(dataset: List[DatasetScheme],
 def calculate_irrigation_datapoints(dataset: List[DatasetScheme],
                                     field_capacity: Optional[float] = None,
                                     wilting_point: Optional[float] = None) -> IrrigationDatapoints:
+    """The irrigation chart of a dataset: its readings, high-dose irrigation days and the soil's limits."""
     df = preprocess_dataset(dataset)
 
     daily_rain = df['rain'].resample("1D").sum()
 
     gauge_high_dose = daily_rain[daily_rain >= settings.HIGH_DOSE_THRESHOLD_MM]
-    sm_detected = detect_irrigation_from_sm_resposne(
+    sm_detected = detect_irrigation_from_sm_response(
         df,
         daily_rain,
         high_dose_threshold_mm=settings.HIGH_DOSE_THRESHOLD_MM,
@@ -409,33 +452,15 @@ def calculate_irrigation_datapoints(dataset: List[DatasetScheme],
     data_points_list = [DataPoints(**record) for record in data_records]
 
     calculated_fc = calculate_field_capacity(df)
-
-    weighted_fc = 0.0
-    stress_level = 0.0
-    wilting_point_val = 0.0
-    stress_threshold_fraction = settings.STRESS_THRESHOLD_FRACTION
-
-    if calculated_fc is not None:
-        weighted_fc = calculated_fc
-    elif field_capacity is not None:
-        weighted_fc = field_capacity
-
-    if weighted_fc > 0:
-        if wilting_point is not None and wilting_point > 0:
-            baseline_wp_fraction = wilting_point / weighted_fc
-        else:
-            baseline_wp_fraction = 0.5
-
-        wp_fraction = suggest_wilting_point_fraction(df, weighted_fc, baseline_wp_fraction)
-        wilting_point_val = weighted_fc * wp_fraction
-
-        stress_threshold_fraction = suggest_stress_threshold_fraction(df, weighted_fc, wp_fraction)
-        stress_level = weighted_fc * stress_threshold_fraction
+    weighted_fc, wilting_point_val, stress_level, stress_threshold_fraction, soil_type_used = \
+        root_zone_thresholds(df, calculated_fc, field_capacity, wilting_point)
 
     return IrrigationDatapoints(
         high_dose_irrigation_days=high_dose_irrigation_events_dates,
         data_points=data_points_list,
         field_capacity=weighted_fc if weighted_fc is not None else 0.0,
         wilting_point=round(wilting_point_val, 4),
-        stress_level=round(stress_level, 4)
+        stress_level=round(stress_level, 4),
+        field_capacity_measured=calculated_fc is not None,
+        soil_type_used=soil_type_used,
     )

@@ -6,7 +6,7 @@ LABEL org.opencontainers.image.source=${SOURCE_REPO}
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-ENV PIP_VERSION_TO_INSTALL="24.0"
+ENV PIP_VERSION_TO_INSTALL="26.3"
 
 # install essential OS libs
 RUN apt-get update && \
@@ -26,8 +26,8 @@ RUN apt-get update && \
 # set working directory to /code
 WORKDIR /code
 
-COPY requirements.txt /code/
-RUN pip install --no-cache-dir --upgrade -r /code/requirements.txt
+COPY requirements.txt requirements-lock.txt /code/
+RUN pip install --no-cache-dir --upgrade -r /code/requirements.txt -c /code/requirements-lock.txt
 
 COPY . /code
 

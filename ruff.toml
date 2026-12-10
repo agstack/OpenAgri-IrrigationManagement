@@ -1,0 +1,16 @@
+# Code checks for the Irrigation service, run on every push by .github/workflows/tests.yml.
+# Check locally with: ruff check .
+line-length = 120
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[lint]
+# Ruff's default rule set (syntax errors, undefined or unused names and similar mistakes), plus: whitespace,
+# a time limit on every outgoing request, and errors passed on with their cause.
+select = ["E4", "E7", "E9", "F", "W", "S113", "B904"]
+
+[lint.per-file-ignores]
+# Package files gather and re-export the names of their modules.
+"__init__.py" = ["F401", "F403"]
+# A relationship names the other model as a string, so the module doesn't import it.
+"app/models/*.py" = ["F821"]

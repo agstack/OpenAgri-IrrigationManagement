@@ -1,3 +1,5 @@
+"""The linked-data (JSON-LD) forms of datasets, analyses and ETo values."""
+
 from typing import List
 
 import utils
@@ -6,7 +8,12 @@ from schemas import Dataset, DatasetAnalysis, EToResponse
 
 from datetime import datetime
 
+# The depths of the six soil moisture readings, in centimetres.
+SOIL_MOISTURE_DEPTHS_CM = (10, 20, 30, 40, 50, 60)
+
+
 def jsonld_get_dataset(dataset: list[Dataset]):
+    """A dataset's readings as JSON-LD: one observation collection per reading, one observation per depth."""
     context = utils.context
     graph = []
 
@@ -18,7 +25,7 @@ def jsonld_get_dataset(dataset: list[Dataset]):
             "@id": "urn:openagri:soilMoistureMonitoring:{}".format(uuid4_temp),
             "@type": ["ObservationCollection"],
             "description": "Monitoring of soil moisture levels at various depths in the soil of a parcel",
-            "resultTime": "{}".format(d.date),
+            "resultTime": d.date.isoformat() if d.date is not None else None,
             "observedProperty": {
                 "@id": "urn:openagri:Moisture:op:{}".format(uuid4_temp),
                 "@type": ["ObservableProperty", "Moisture"],
@@ -48,85 +55,31 @@ def jsonld_get_dataset(dataset: list[Dataset]):
             },
             "hasMember": [
                 {
-                    "@id": "urn:openagri:soilMoistureVwc:obs1:{}".format(uuid4_temp),
+                    "@id": "urn:openagri:soilMoistureVwc:obs{}:{}".format(number, uuid4_temp),
                     "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_10),
+                    "hasSimpleResult": "{}".format(getattr(d, "soil_moisture_{}".format(depth))),
                     "atDepth": {
-                        "@id": "urn:openagri:depth:10",
+                        "@id": "urn:openagri:depth:{}".format(depth),
                         "@type": "[Measure]",
-                        "hasNumericValue": "10",
-                        "hasUnit": "om:centimetre"
-                    }
-                },
-                {
-                    "@id": "urn:openagri:soilMoistureVwc:obs2:{}".format(uuid4_temp),
-                    "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_20),
-                    "atDepth": {
-                        "@id": "urn:openagri:depth:20",
-                        "@type": "[Measure]",
-                        "hasNumericValue": "20",
-                        "hasUnit": "om:centimetre"
-                    }
-                },
-                {
-                    "@id": "urn:openagri:soilMoistureVwc:obs3:{}".format(uuid4_temp),
-                    "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_30),
-                    "atDepth": {
-                        "@id": "urn:openagri:depth:30",
-                        "@type": "[Measure]",
-                        "hasNumericValue": "30",
-                        "hasUnit": "om:centimetre"
-                    }
-                },
-                {
-                    "@id": "urn:openagri:soilMoistureVwc:obs4:{}".format(uuid4_temp),
-                    "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_40),
-                    "atDepth": {
-                        "@id": "urn:openagri:depth:40",
-                        "@type": "[Measure]",
-                        "hasNumericValue": "40",
-                        "hasUnit": "om:centimetre"
-                    }
-                },
-                {
-                    "@id": "urn:openagri:soilMoistureVwc:obs5:{}".format(uuid4_temp),
-                    "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_50),
-                    "atDepth": {
-                        "@id": "urn:openagri:depth:50",
-                        "@type": "[Measure]",
-                        "hasNumericValue": "50",
-                        "hasUnit": "om:centimetre"
-                    }
-                },
-                {
-                    "@id": "urn:openagri:soilMoistureVwc:obs6:{}".format(uuid4_temp),
-                    "@type": ["Observation"],
-                    "hasSimpleResult": "{}".format(d.soil_moisture_60),
-                    "atDepth": {
-                        "@id": "urn:openagri:depth:60",
-                        "@type": "[Measure]",
-                        "hasNumericValue": "60",
+                        "hasNumericValue": "{}".format(depth),
                         "hasUnit": "om:centimetre"
                     }
                 }
+                for number, depth in enumerate(SOIL_MOISTURE_DEPTHS_CM, start=1)
             ]
         }
 
         graph.append(graph_element)
 
 
-    doc = {
+    return {
         "@context": context,
         "@graph": graph
     }
-    return doc
 
 
 def jsonld_analyse_soil_moisture(analysis: DatasetAnalysis):
+    """A soil moisture analysis as JSON-LD."""
     context = utils.context
     analysis_uuid = uuid.uuid4()
 
@@ -161,7 +114,7 @@ def jsonld_analyse_soil_moisture(analysis: DatasetAnalysis):
         }
     ]
 
-    doc = {
+    return {
         "@context": context,
         "@id": f"https://example.org/analysis/{analysis.dataset_id}",
         "@type": "DatasetAnalysis",
@@ -200,10 +153,9 @@ def jsonld_analyse_soil_moisture(analysis: DatasetAnalysis):
         "stressDates": format_dates(analysis.stress_dates)
     }
 
-    return doc
-
 
 def jsonld_eto_response(eto: EToResponse):
+    """ETo values as JSON-LD, one observation per day."""
     context = utils.context
     graph = []
 
@@ -231,9 +183,7 @@ def jsonld_eto_response(eto: EToResponse):
 
         graph.append(graph_element)
 
-    doc = {
+    return {
         "@context": context,
         "@graph": graph
     }
-
-    return doc

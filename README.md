@@ -8,12 +8,11 @@ The OpenAgri Irrigation service provides the calculation of referent evapotransp
 
 ## Roadmap
 
-High-level next steps for the Weather Service:
+High-level next steps for the Irrigation Service:
 
-- [ ] Integrate with FarmCalendar
+- [x] Integrate with FarmCalendar
 - [ ] Database models for time-series soil moisture analysis engine
 - [ ] Predictive models
-
 
 # Prerequisites
 
@@ -36,15 +35,40 @@ If you wish to start up this Irrigation Management Service from this repository,
 
 In this new `.env` file you should change the configurations of the service to meet your deployment scenario. We strongly suggest changing configurations for the default usernames and passwords of the services used.
 
+#### Logging
+
+| Variable | Default | Description |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` | Level of the service's log (`DEBUG`, `INFO`, `WARNING`, `ERROR`). At `INFO`, each request is logged once with its method, path, status and duration (no query string, no client address). |
+
+#### Service, Database & GateKeeper Settings
+
+These have no default in the code and must be set (`GATEKEEPER_BASE_URL` and `CORS_ORIGINS` may be left out). The service reads them from its environment; `compose.yaml` passes them in from `.env`.
+
+| Variable | In `.env.example` | Description |
+|---|---|---|
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` | `POSTGRES_PORT=5432` | PostgreSQL connection. With `compose.yaml` they also set up the `postgres:16.3` container, whose hostname is `POSTGRES_HOST`. |
+| `JWT_KEY`, `JWT_ALGORITHM` | `JWT_ALGORITHM=HS256` | Key and algorithm for the service's own tokens (used when `USING_GATEKEEPER` is `False`). |
+| `ACCESS_TOKEN_EXPIRATION_TIME`, `REFRESH_TOKEN_EXPIRATION_TIME` | `240`, `43200` | Lifetime of those tokens, in minutes. |
+| `SERVICE_PORT` | `8005` | Port the service listens on; `compose.yaml` publishes the same port on the host. |
+| `CORS_ORIGINS` | `["*"]` | JSON list of the origins allowed to call the API from a browser. |
+| `USING_GATEKEEPER` | `True` | `True` when running behind OpenAgri GateKeeper: tokens are checked by GateKeeper and the service registers its APIs there at startup. A crop's Kc (`crop` and `stage`) can only be used with `True`. |
+| `GATEKEEPER_BASE_URL`, `GATEKEEPER_USERNAME`, `GATEKEEPER_PASSWORD` | `http://gatekeeper:8001/`, none, none | GateKeeper's address and the account used to register the APIs. Farm Calendar (parcels, crops) and the weather service are reached through GateKeeper's proxy at this address. |
+| `SERVICE_NAME` | `irrigation` | Name registered in GateKeeper, which reaches the service at `http://SERVICE_NAME:SERVICE_PORT/`. |
+| `OPEN_METEO_HISTORICAL_URL` | `https://historical-forecast-api.open-meteo.com/v1/forecast` | Open-Meteo's history API, for the ETo of past days (`GET /api/v1/eto/fetch-and-store-eto/`). |
+| `OPEN_METEO_FORECAST_URL` | `https://api.open-meteo.com/v1/forecast` | Open-Meteo's forecast API, for the weather the nightly job calculates each location's ETo from. |
+| `OPENTOPODATA_URL` | `https://api.opentopodata.org/v1/eudem25m` | The OpenTopoData data set that confirms a new location is in Europe (an elevation in EU-DEM 25 m). |
+| `TAG`, `DOCKER_REGISTRY`, `SOURCE_REPO` | `latest`, `openagri-eu` | Used by `compose.yaml` only: the image is `ghcr.io/${DOCKER_REGISTRY}/openagri-irrigationmanagement:${TAG}`. |
+
 #### Rain & Irrigation Settings
 
 | Variable | Default | Description |
 |---|---|---|
 | `RAIN_THRESHOLD_MM` | `5` | Minimum total rain (mm) for a single event to qualify for field capacity calculation. Calibrated against tipping-bucket sensor data where maximum decoded event totals are 8–17 mm. |
 | `LOW_DOSE_THRESHOLD_MM` | `5` | Daily rain totals below this value are classified as low-dose irrigation events. |
-| `HIGH_DOSE_THRESHOLD_MM` | `5` | Daily rain totals at or above this value are classified as high-dose irrigation events. Combined with SM-response detection (see below) to catch gauge-missed events. |
+| `HIGH_DOSE_THRESHOLD_MM` | `5` | Daily rain totals at or above this value are classified as high-dose irrigation events. Combined with SM-response detection (see below) to catch gauge-missed events. Note that `.env.example` sets `15.0`, which replaces this default when copied. |
 | `RAIN_ZERO_TOLERANCE` | `0.1` | Rain readings at or below this value (mm) are treated as zero / no rain. |
-| `RAIN_GAP_TOLERANCE_HOURS` | `3` | Maximum gap (hours) between readings within the same rain event before it is split into two separate events. |
+| `RAIN_GAP_TOLERANCE_HOURS` | `3` | Not used by the analysis at present: a rain event is a run of consecutive readings above `RAIN_ZERO_TOLERANCE`. |
 
 #### Field Capacity Settings
 
@@ -56,7 +80,8 @@ In this new `.env` file you should change the configurations of the service to m
 
 | Variable | Default | Description |
 |---|---|---|
-| `STRESS_THRESHOLD_FRACTION` | `0.5` | Fraction of field capacity below which soil moisture is flagged as a stress condition. Auto-tuned per dataset using the 5th percentile of historical moisture. |
+| `STRESS_THRESHOLD_FRACTION` | `0.5` | Without a soil type: fraction of field capacity below which soil moisture is flagged as a stress condition. Auto-tuned per dataset using the 5th percentile of historical moisture; the tuned value is used whenever field capacity is known, so at present this setting does not change the analysis. |
+| `SOIL_TYPE_DEPLETION_FRACTION` | `0.5` | With a soil type: the share of the water between field capacity and wilting point that plants use before stress sets in (FAO-56's depletion fraction *p*; 0.5 is commonly used for many crops). The stress level is field capacity − *p* × (field capacity − wilting point). |
 
 #### Soil Moisture Response Detection Settings
 
@@ -69,7 +94,7 @@ In this new `.env` file you should change the configurations of the service to m
 
 | Variable | Description |
 |---|---|
-| `GLOBAL_WEIGHTS` | Dictionary mapping soil depth (cm) to its contribution weight in the weighted moisture average, e.g. `{10: 0.10, 20: 0.15, 30: 0.20, 40: 0.25, 50: 0.20, 60: 0.10}`. Weights are automatically re-normalized to whichever depths actually have sensor data, so partial sensor coverage (e.g. only 10 cm and 30 cm installed) is handled correctly. |
+| `GLOBAL_WEIGHTS` | Dictionary mapping soil depth (cm) to its contribution weight in the weighted moisture average; default `{10: 0.15, 20: 0.20, 30: 0.20, 40: 0.15, 50: 0.15, 60: 0.15}`. They can also be changed while the service runs with `POST /api/v1/dataset/weights/` (all six depths, summing to 1; kept in memory until the service restarts) and read with `GET /api/v1/dataset/weights/`. Weights are automatically re-normalized to whichever depths actually have sensor data, so partial sensor coverage (e.g. only 10 cm and 30 cm installed) is handled correctly. |
 
 # Installation
 
@@ -77,9 +102,11 @@ There are two ways to install this service, via docker (preferred) or directly f
 
 <h3> Deploying from source </h3>
 
-When deploying from source, use python 3:11. Also, you should use a [venv](https://peps.python.org/pep-0405/) when doing this.
+When deploying from source, use python 3.12 (the version of the service's image). Also, you should use a [venv](https://peps.python.org/pep-0405/) when doing this.
 
-A list of libraries that are required for this service is present in the "requirements.txt" file. This service uses FastAPI as a web framework to serve APIs, alembic for database migrations and sqlalchemy for database ORM mapping.
+A list of libraries that are required for this service is present in the "requirements.txt" file. This service uses FastAPI as a web framework to serve APIs, alembic for database migrations and sqlalchemy for database ORM mapping. Install them with `pip install -r requirements.txt -c requirements-lock.txt`; `requirements-lock.txt` pins every installed package to the versions of the working image.
+
+The service reads its settings from the environment, not from the `.env` file itself, so they must be set there. Then, from the repository root, `./entrypoint.sh <port>` runs the database migrations (`alembic upgrade head`) and starts the service with uvicorn. Note that it writes the database settings into `alembic.ini` in place.
 
 <h3> Deploying via docker </h3>
 
@@ -90,29 +117,47 @@ docker compose build
 docker compose up
 ```
 
+This starts PostgreSQL and the service, which runs the database migrations first and then listens on `SERVICE_PORT` (8005 in `.env.example`). `compose.yaml` names the image `ghcr.io/${DOCKER_REGISTRY}/openagri-irrigationmanagement:${TAG}`, the name under which the repository's GitHub workflow publishes it from `main`.
+
+<h3> Running the tests </h3>
+
+The tests are in `app/tests` and need no database or other service. From the repository root, with the requirements installed (for example inside the service's image), run:
+
+```
+python -m pytest app/tests
+```
+
+`ruff check .` checks the code with the rules in `ruff.toml`. GitHub runs both on every push and pull request (`.github/workflows/tests.yml`).
+
 # A List of APIs
 
-A full list of APIs can be viewed [here](https://editor-next.swagger.io/?url=https://gist.githubusercontent.com/vlf-stefan-drobic/c740120c05eab877212fceb945bb3b08/raw/0b99438e4cb46ec55e91c90d7610d73bb98e6b2c/gistfile1.txt).
+A running service shows the full, current list of APIs at `/docs` (Swagger UI; the specification is at `/api/v1/openapi.json`).
 
-For a more detailed view of the APIs, checkout [API.md](API.md).
+For a more detailed view of the APIs, checkout [API.md](API.md). A running service also lists its own APIs at `/docs` (OpenAPI schema at `/api/v1/openapi.json`).
 
 # Quick Start Guide
 
 ## Evapotranspiration (ETo) Workflow
 
-- **Register your location**: Use `POST /api/v1/location/` or `POST /api/v1/location/parcel-wkt/` to register single or multiple parcels. The system automatically fetches weather data daily at midnight.
+- **Register your location**: Use `POST /api/v1/location/parcel-wkt/` to register a parcel from its boundary in WKT, each point longitude first. The boundary must be a valid `POLYGON` or `MULTIPOLYGON` on the globe (422 otherwise) and lie in continental Europe. Every day at 22:07 (server time) the service fetches the weather for each registered location from Open-Meteo and stores that day's ETo; a location for which Open-Meteo is busy or doesn't answer is asked again twice, 10 seconds apart.
 
-- **Retrieve ETo Calculations**: Call `POST /api/v1/eto/get-calculations/{location_id}` to get ETo calculations for your registered location across available dates.
+- **Retrieve ETo Calculations**: Call `GET /api/v1/eto/get-calculations/{location_id}/from/{from_date}/to/{to_date}/` to get the stored ETo calculations for your registered location in that period. `GET /api/v1/eto/calculate-gk/` (`parcel_id` of a Farm Calendar parcel, `from_date`, `to_date`) and `GET /api/v1/eto/calculate-coordinates/` (`latitude`, `longitude`, `from_date`, `to_date`) get ETo from the weather service instead, for at most 366 days up to today.
+
+- **Crop water need**: Add `crop` (the UUID of a crop in Farm Calendar) and `stage` (`KC_INIT`, `KC_MID` or `KC_END`) to multiply ETo by that crop's Kc for the stage, read from Farm Calendar. This needs `USING_GATEKEEPER=True`. If Farm Calendar can't be reached the answer is 503; a crop that doesn't exist, or has no Kc for the stage, gets 404.
 
 [Here](scripts/eto.md) you can find more documentation about evapotranspiration analysis as well as working examples under `scripts/` directory.
 
 ## Soil Moisture Analysis
 
-- **Upload Dataset**: Use `POST /api/v1/dataset/` to upload your soil moisture data.
+- **Upload Dataset**: Use `POST /api/v1/dataset/` to upload your soil moisture data: a JSON list of readings, each with `dataset_id` (the dataset's name), `date`, `soil_moisture_10` … `soil_moisture_60`, `rain`, `temperature` and `humidity`. Every value is required: soil moisture and humidity 0–100 %, rain 0 or more, temperature −90 to 70 °C. A name has 1 to 64 letters, digits, spaces, `_` or `-`, and can't be `weights`, `soil-types` or `soil-moisture`. If a dataset with that name already exists the upload gets 409 and nothing is saved; add `?append=true` to add the readings to it on purpose. A time with an offset is stored converted to UTC.
 
-- **Manage Your Data**: Use `GET /api/v1/dataset/` to fetch all datasets. To fetch full dataset use `GET /api/v1/dataset/{dataset_id}`, and for removing it use `DELETE /api/v1/dataset/{dataset_id}`.
+- **Manage Your Data**: Use `GET /api/v1/dataset/` to list the names of all datasets. To fetch full dataset use `GET /api/v1/dataset/{dataset_id}/`, and for removing it use `DELETE /api/v1/dataset/{dataset_id}/`.
 
-- **Generate Analysis**: Call `GET /api/v1/dataset/{dataset_id}/analysis` to get detailed soil moisture analysis from your uploaded dataset.
+- **Generate Analysis**: Call `GET /api/v1/dataset/{dataset_id}/analysis/` to get detailed soil moisture analysis from your uploaded dataset.
+
+  Add `?soil={soil_type_id}` (an id from `GET /api/v1/dataset/soil-types/`) to base the thresholds on that soil type. Field capacity is still measured from the readings whenever they hold a large enough rain event, so the thresholds stay on the sensors' own scale; the wilting point keeps the soil type's ratio to field capacity, and the stress level follows `SOIL_TYPE_DEPLETION_FRACTION`. Without a measurable field capacity, the soil type's values are used as they are. The response's `field_capacity_measured` and `soil_type_used` say which happened. The built-in soil types hold field capacity and wilting point as shares of the soil volume; the texture classes use the averages of Rawls, Brakensiek and Saxton (1982).
+
+- **Soil Types**: The built-in soil types are added at startup when missing. Add, change or remove soil types with `POST /api/v1/dataset/soil-types/`, `PUT` and `DELETE /api/v1/dataset/soil-types/{soil_type_id}/`. Field capacity and wilting point are shares of the soil volume (between 0 and 1), the wilting point lower than the field capacity (422 otherwise); a name already in use gets 409.
 
 [Here](scripts/soil_analysis.md) you can find more documentation about soil analysis as well as working examples under `scripts/` directory.
 
@@ -127,7 +172,7 @@ The soil moisture analysis engine accepts datasets with the following column nam
 | Titled with units | `Soil Moisture 10cm (%)` |
 | CamelCase | `soilMoisture10` |
 
-Rain columns are accepted as `rain` or `Rain`. Missing depth columns (all-zero or all-null) are automatically excluded from all calculations.
+Uploads through `POST /api/v1/dataset/` use only the names `soil_moisture_10` … `soil_moisture_60` and `rain`, which are what the analysis receives; `scripts/soil_analysis.py` maps CSV headers such as `Soil Moisture 10cm (%)` to them. Every reading needs all six depths, so a depth without a sensor is sent as `0`, which counts as missing (see below). Missing depth columns (all-zero or all-null) are automatically excluded from all calculations.
 
 ### How the Analysis Works
 
@@ -143,7 +188,7 @@ Field capacity is calculated by finding qualifying rain events (total ≥ `RAIN_
 
 #### Wilting Point & Stress Level
 
-Both are derived automatically from the field capacity and the historical distribution of weighted soil moisture in the dataset. The wilting point is anchored at the 1st percentile of observed moisture; the stress threshold is placed above the wilting point using the 5th percentile, ensuring there is always a meaningful gap between the two.
+Without a soil type (see `?soil=` above), both are derived automatically from the field capacity and the historical distribution of weighted soil moisture in the dataset. The wilting point is anchored at the 1st percentile of observed moisture; the stress threshold is placed above the wilting point using the 5th percentile, ensuring there is always a meaningful gap between the two.
 
 #### Irrigation Event Detection
 
@@ -166,7 +211,7 @@ When a sensor depth is not installed, some data pipelines serialize the missing 
 
 We welcome first-time contributions!
 
-See our [Contributing Guide](CONTRIBUTE.md)
+See our [Contributing Guide](CONTRIBUTING.md). Please report security problems privately, as described in [SECURITY.md](SECURITY.md), and follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 You can also open an issue to discuss ideas.
 
@@ -177,5 +222,5 @@ Irrigation Management Service is part of OpenAgri project. Your contribution hel
 
 # License
 
-This project code is licensed under the EUPL 1.2 license, see the [LICENSE](https://github.com/agstack/OpenAgri-IrrigationManagement/blob/main/LICENSE) file for more details.
+This project code is licensed under the Apache License 2.0, see the [LICENSE](LICENSE) file for more details.
 Please note that each service may have different licenses, which can be found their specific source code repository.
