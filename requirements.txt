@@ -6,12 +6,12 @@ requests==2.33.1 # Readable HTTP; 2.34 breaks requests-cache 1.2.1 (Open-Meteo c
 psycopg2==2.9.9 # PSQL driver
 pydantic-settings==2.2.1 # Pydantic settings options [donated to the python-org, not part of the main package anymore]
 PyJWT==2.15.1 # Instead of jose (has a CVE)
-ETo==1.1.2 # 1.1.0 calls numpy.in1d, which numpy 2.4 removed, so the nightly ETo job failed
+ETo==2.2.1 # 1.1.0 calls numpy.in1d, which numpy 2.4 removed, so the nightly ETo job failed
 APScheduler==3.10.4
 password-validator==1.0 # Enforceable rules for passwords
 passlib==1.7.4 # For password managment
-argon2_cffi==23.1.0 # Backend for Argon encryption
-pandas==2.2.3 # Don't update to 3.0.0 because the ETo lib will stop working
+argon2_cffi==25.1.0 # Backend for Argon encryption
+pandas==3.1.2 # Don't update to 3.0.0 because the ETo lib will stop working
 python-dotenv==1.2.4
 shapely==2.0.6
 httpx==0.28.1 # Testing module
