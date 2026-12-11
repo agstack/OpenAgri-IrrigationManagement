@@ -56,7 +56,7 @@ class Settings(BaseSettings):
             return v
         # Built from the settings above (defaults included), which are validated before this field.
         d = info.data
-        return "postgresql://{}:{}@{}:{}/{}".format(
+        return "postgresql+psycopg2://{}:{}@{}:{}/{}".format(
             d.get("POSTGRES_USER"), d.get("POSTGRES_PASSWORD"), d.get("POSTGRES_HOST"),
             d.get("POSTGRES_PORT"), d.get("POSTGRES_DB"),
         )
