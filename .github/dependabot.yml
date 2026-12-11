@@ -18,6 +18,14 @@ updates:
       python-major:
         patterns: ["*"]
         update-types: ["major"]
+    ignore:
+      # openmeteo-sdk pins flatbuffers to one exact version, so flatbuffers only moves together with openmeteo-sdk.
+      - dependency-name: "flatbuffers"
+      # ETo 2 no longer takes a data frame when created (ETo(df=...)), and needs pandas 3: a code change of its own.
+      - dependency-name: "ETo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "pandas"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
