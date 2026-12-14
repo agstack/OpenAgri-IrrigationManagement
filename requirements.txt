@@ -1,5 +1,5 @@
 fastapi==0.165.2
-uvicorn[standard]==0.55.0 # ASGI server; FastAPI no longer installs it itself
+uvicorn[standard]==0.56.0 # ASGI server; FastAPI no longer installs it itself
 python-multipart==0.0.34 # Form data (the sign-in form without GateKeeper); FastAPI no longer installs it itself
 alembic==1.20.1 # DB migrations
 requests==2.34.2 # Readable HTTP; 2.34 breaks requests-cache 1.2.1 (Open-Meteo calls)
