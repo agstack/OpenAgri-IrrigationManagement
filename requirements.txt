@@ -1,4 +1,4 @@
-fastapi==0.165.2
+fastapi==0.167.0
 uvicorn[standard]==0.56.0 # ASGI server; FastAPI no longer installs it itself
 python-multipart==0.0.34 # Form data (the sign-in form without GateKeeper); FastAPI no longer installs it itself
 alembic==1.20.1 # DB migrations
