@@ -211,9 +211,24 @@ def test_a_gatekeeper_that_is_not_answering_is_an_error_naming_it():
         with pytest.raises(Exception) as raised:
             gkutils.check_token_for_validity(token="t", token_type="access")
 
-    assert raised.value.status_code == 400
+    assert raised.value.status_code == 503
     assert "can't connect to gatekeeper" in raised.value.detail
     assert isinstance(raised.value.__cause__, requests.Timeout)
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503])
+def test_a_gatekeeper_that_cannot_check_a_token_is_an_error_and_never_a_yes(status):
+    with mock.patch.object(gkutils.requests, "post", return_value=Reply(status, {})):
+        with pytest.raises(Exception) as raised:
+            gkutils.check_token_for_validity(token="t", token_type="access")
+
+    assert raised.value.status_code == 503
+    assert f"HTTP {status}" in raised.value.detail
+
+
+def test_a_token_gatekeeper_refuses_is_not_valid():
+    with mock.patch.object(gkutils.requests, "post", return_value=Reply(400, {"error": "Invalid access token"})):
+        assert gkutils.check_token_for_validity(token="t", token_type="access") is False
 
 
 def test_registering_through_gatekeeper_succeeds_when_gatekeeper_creates_the_account(db):

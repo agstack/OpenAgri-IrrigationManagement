@@ -26,6 +26,7 @@ from models import Eto, Location
 from utils import omutils
 
 TODAY_WEATHER = {
+    "time": ["2026-06-14", "2026-06-15"],
     "temperature_2m_max": [20.0, 24.0], "temperature_2m_mean": [15.0, 18.0], "relative_humidity_2m_mean": [60.0, 55.0],
     "pressure_msl_mean": [1013.0, 1012.0], "surface_pressure_mean": [1000.0, 999.0],
     "wind_speed_10m_mean": [3.0, 4.0], "temperature_2m_min": [10.0, 12.0],
@@ -83,7 +84,9 @@ def test_todays_eto_is_calculated_and_stored_for_every_location(make_session):
     values = stored(make_session)
     assert set(values) == {first, second}
     for date, value in values.values():
-        assert date == datetime.date.today()
+        # The day Open-Meteo reports for the location, not the server's date: at 22:07 UTC it is already the
+        # next day in Greece.
+        assert date == datetime.date(2026, 6, 15)
         assert 0 < value < 15  # mm per day
     assert get.call_args.kwargs["timeout"] == 120
     assert get.call_args.kwargs["url"].startswith(settings.OPEN_METEO_FORECAST_URL + "?latitude=")

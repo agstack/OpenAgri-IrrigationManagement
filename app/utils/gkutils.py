@@ -43,9 +43,11 @@ def check_token_for_validity(
         token: str,
         token_type: str
 ):
-    """Whether GateKeeper accepts a token (`token_type` is access or refresh).
+    """Whether GateKeeper accepts a token (`token_type` is access or refresh): True only on its 200, False on
+    its 400 (a token it refuses).
 
-    Refuses with 400 when GateKeeper can't be reached or fails, or the token is missing.
+    400 when the token is missing; 503 when GateKeeper can't be reached or gives any other answer (busy,
+    failing), never a yes: a refusal to check is not a valid token.
     """
     try:
         response = requests.post(
@@ -59,9 +61,12 @@ def check_token_for_validity(
         )
     except RequestException as error:
         raise HTTPException(
-            status_code=400,
+            status_code=503,
             detail="Error, can't connect to gatekeeper instance [{}]".format(error)
         ) from error
+
+    if response.status_code == 200:
+        return True
 
     if response.status_code == 400:
 
@@ -77,10 +82,7 @@ def check_token_for_validity(
                 )
         return False
 
-    if response.status_code == 500:
-        raise HTTPException(
-            status_code=400,
-            detail="Error, gatekeeper returned a 500"
-        )
-
-    return True
+    raise HTTPException(
+        status_code=503,
+        detail="GateKeeper could not check the sign-in (HTTP {}). Please try again later.".format(response.status_code)
+    )

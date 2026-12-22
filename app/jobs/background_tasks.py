@@ -17,7 +17,7 @@ from schemas import EToInputData, EtoCreate
 
 logger = logging.getLogger(__name__)
 
-# The daily weather the ETo calculation needs, yesterday's and today's ([1] is today).
+# The daily weather the ETo calculation needs, yesterday's and today's ([1] is today, in the location's time zone).
 FORECAST_DAILY_VARIABLES = (
     "temperature_2m_max,temperature_2m_mean,relative_humidity_2m_mean,pressure_msl_mean,surface_pressure_mean,"
     "wind_speed_10m_mean,temperature_2m_min"
@@ -80,8 +80,10 @@ def _store_todays_eto(session):
 
         body = response.json()
 
-        # Attempt to extract information
+        # Attempt to extract information. The day is Open-Meteo's (the location's own calendar day): at
+        # 22:07 server time it is already tomorrow east of UTC+1, so the server's date would be a day off.
         try:
+            day = datetime.date.fromisoformat(body["daily"]["time"][1])
             weather = EToInputData(
                 t_min=body["daily"]["temperature_2m_min"][1],
                 t_max=body["daily"]["temperature_2m_max"][1],
@@ -96,7 +98,7 @@ def _store_todays_eto(session):
                            location.id, exc_info=True)
             continue
 
-        weather_info.append((weather, location.latitude, location.longitude, location.id, body["elevation"]))
+        weather_info.append((weather, location.latitude, location.longitude, location.id, body["elevation"], day))
 
     eto_calculations = []
 
@@ -109,16 +111,15 @@ def _store_todays_eto(session):
             "U_z": [wi[0].u_z],
             "P": [wi[0].p]
         }
-        df = pd.DataFrame(data=df_dict, index=[datetime.datetime.now()])
+        df = pd.DataFrame(data=df_dict, index=[pd.Timestamp(wi[5])])
 
         eto_obj = ETo(df=df, lat=wi[1], lon=wi[2], freq="D", z_msl=wi[4], z_u=10)
 
         eto_calculations.append((wi, eto_obj.eto_fao()))
 
-    today = datetime.date.today()
     stored = eto.batch_create(
         db=session,
-        obj_in=[EtoCreate(date=today, value=c[1].iloc[0], location_id=c[0][3]) for c in eto_calculations]
+        obj_in=[EtoCreate(date=c[0][5], value=c[1].iloc[0], location_id=c[0][3]) for c in eto_calculations]
     )
     if stored is not None:
         logger.info("Stored today's ETo for %s of %s locations.", len(stored), len(locations))
