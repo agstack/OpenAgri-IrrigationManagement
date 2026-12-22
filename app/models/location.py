@@ -2,7 +2,7 @@
 
 from typing import List
 
-from sqlalchemy import Column, Integer, Float
+from sqlalchemy import Column, Integer, Float, String
 from sqlalchemy.orm import relationship, Mapped
 
 from db.base_class import Base
@@ -15,5 +15,7 @@ class Location(Base):
 
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
+    # The account that added it; it, or a platform admin, may delete it (None: from before this was kept, anyone may).
+    owner = Column(String, nullable=True)
 
     calculations: Mapped[List["Eto"]] = relationship(back_populates="location", cascade="all, delete-orphan")

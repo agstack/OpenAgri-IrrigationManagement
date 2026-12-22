@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import math
 import time
 
 import pandas as pd
@@ -117,9 +118,14 @@ def _store_todays_eto(session):
 
         eto_calculations.append((wi, eto_obj.eto_fao()))
 
-    stored = eto.batch_create(
-        db=session,
-        obj_in=[EtoCreate(date=c[0][5], value=c[1].iloc[0], location_id=c[0][3]) for c in eto_calculations]
-    )
+    to_store = []
+    for wi, result in eto_calculations:
+        value = float(result.iloc[0])
+        if not math.isfinite(value):
+            logger.warning("The weather of location %s gave no ETo value for %s; nothing stored for it.", wi[3], wi[5])
+            continue
+        to_store.append(EtoCreate(date=wi[5], value=value, location_id=wi[3]))
+
+    stored = eto.batch_create(db=session, obj_in=to_store)
     if stored is not None:
         logger.info("Stored today's ETo for %s of %s locations.", len(stored), len(locations))

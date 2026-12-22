@@ -42,6 +42,7 @@ def client(db):
     app.include_router(dataset_router)
     app.dependency_overrides[deps.get_db] = lambda: db
     app.dependency_overrides[deps.get_jwt] = lambda: "token"
+    app.dependency_overrides[deps.get_account] = lambda: deps.Account(username="tester", token="token")
     with TestClient(app) as c:
         yield c
 

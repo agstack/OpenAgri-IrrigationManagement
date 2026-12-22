@@ -25,6 +25,9 @@ class Dataset(Base):
     rain = Column(Float)
     temperature = Column(Float)
     humidity = Column(Float)
+    # The account that uploaded it; it, or a platform admin, may delete the dataset or add to it (None: from before
+    # this was kept, anyone may).
+    owner = Column(String, nullable=True)
 
 
 class SoilTypeValues(Base):

@@ -88,6 +88,7 @@ def get_all_datasets_ids(
 def upload_dataset(
         dataset: list[DatasetUpload],
         db: Annotated[Session, Depends(deps.get_db)],
+        account: Annotated[deps.Account, Depends(deps.get_account)],
         append: bool = False
 ):
     """Uploads soil moisture readings; each one names its dataset in dataset_id.
@@ -98,14 +99,16 @@ def upload_dataset(
       -90 to 70 °C.
     - A dataset that already exists gets 409 and nothing is saved, so a name that is taken, or a
       retry of an upload that did arrive, can't mix readings into it. Send append=true to add
-      the readings to the existing dataset on purpose.
+      the readings to the existing dataset on purpose; only the account that uploaded it, or a
+      platform admin, may (403 otherwise).
     - All readings are saved in one transaction: all of them or none.
     """
     if not dataset:
         raise HTTPException(status_code=422, detail="The upload has no readings.")
 
+    names = {reading.dataset_id for reading in dataset}
     if not append:
-        taken = crud_dataset.existing_dataset_ids(db, {reading.dataset_id for reading in dataset})
+        taken = crud_dataset.existing_dataset_ids(db, names)
         if taken:
             names = ", ".join("'{}'".format(name) for name in taken)
             raise HTTPException(
@@ -113,9 +116,14 @@ def upload_dataset(
                 detail="A dataset called {} already exists, so nothing was saved. Choose another name, or add"
                        " the readings to the existing dataset on purpose (append=true).".format(names)
             )
+    elif any(not account.may_change(owner) for owner in crud_dataset.owners(db, names)):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the account that uploaded this dataset, or a platform admin, can add to it."
+        )
 
     try:
-        saved = crud_dataset.add_datasets(db, dataset)
+        saved = crud_dataset.add_datasets(db, dataset, owner=account.username)
     except SQLAlchemyError as error:
         logger.exception("Couldn't save an upload of %s readings.", len(dataset))
         raise HTTPException(
@@ -252,9 +260,16 @@ def get_dataset(
 @router.delete("/{dataset_id}/", dependencies=[Depends(deps.get_jwt)], response_model=Message)
 def remove_dataset(
         dataset_id: str,
-        db: Annotated[Session, Depends(deps.get_db)]
+        db: Annotated[Session, Depends(deps.get_db)],
+        account: Annotated[deps.Account, Depends(deps.get_account)]
 ):
-    """Deletes a dataset and all its readings."""
+    """Deletes a dataset and all its readings: only the account that uploaded it, or a platform admin (403 otherwise)."""
+    owners = crud_dataset.owners(db, [dataset_id])
+    if owners and any(not account.may_change(owner) for owner in owners):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the account that uploaded this dataset, or a platform admin, can delete it."
+        )
     try:
         deleted = crud_dataset.delete_datasets(db, dataset_id)
     except SQLAlchemyError as error:

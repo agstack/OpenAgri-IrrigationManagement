@@ -4,6 +4,7 @@ longitude = x, wherever they are used: the locations Irrigation stores, the elev
 weather lookups for Farm Calendar parcels.
 """
 from unittest.mock import MagicMock
+from api.deps import Account
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -13,6 +14,8 @@ from schemas import NewLocationWKT
 from utils.fcutils import fetch_parcel_lat_lon, wkt_centroid_lat_lon
 
 # A small parcel near Athens, in Farm Calendar's (standard) order: longitude first.
+ACCOUNT = Account(username="tester", token="token")
+
 ATHENS_PARCEL = ("POLYGON ((23.7280 38.3090, 23.7300 38.3090, 23.7300 38.3110, "
                  "23.7280 38.3110, 23.7280 38.3090))")
 ATHENS_LAT, ATHENS_LON = 38.3100, 23.7290
@@ -83,7 +86,7 @@ def location_endpoint(monkeypatch):
 
 
 def test_parcel_location_is_stored_and_checked_latitude_first(location_endpoint):
-    location_endpoint.add_location_wkt(NewLocationWKT(coordinates=ATHENS_PARCEL), db=MagicMock())
+    location_endpoint.add_location_wkt(NewLocationWKT(coordinates=ATHENS_PARCEL), db=MagicMock(), account=ACCOUNT)
 
     url = location_endpoint.requests.get.call_args.kwargs["url"]
     queried_lat, queried_lon = map(float, parse_qs(urlparse(url).query)["locations"][0].split(","))
@@ -97,7 +100,7 @@ def test_parcel_location_is_stored_and_checked_latitude_first(location_endpoint)
 
 def refused_boundary(endpoint, wkt_text) -> HTTPException:
     with pytest.raises(HTTPException) as raised:
-        endpoint.add_location_wkt(NewLocationWKT(coordinates=wkt_text), db=MagicMock())
+        endpoint.add_location_wkt(NewLocationWKT(coordinates=wkt_text), db=MagicMock(), account=ACCOUNT)
     endpoint.requests.get.assert_not_called()  # refused before the elevation lookup
     endpoint.location.create.assert_not_called()
     return raised.value
@@ -172,7 +175,7 @@ def test_multipolygon_parcel_is_stored_at_its_centre(location_endpoint):
     parcel = ("MULTIPOLYGON (((23.727 38.309, 23.728 38.309, 23.728 38.311, 23.727 38.311, 23.727 38.309)),"
               " ((23.730 38.309, 23.731 38.309, 23.731 38.311, 23.730 38.311, 23.730 38.309)))")
 
-    location_endpoint.add_location_wkt(NewLocationWKT(coordinates=parcel), db=MagicMock())
+    location_endpoint.add_location_wkt(NewLocationWKT(coordinates=parcel), db=MagicMock(), account=ACCOUNT)
 
     stored = location_endpoint.location.create.call_args.kwargs["obj_in"]
     assert stored.latitude == pytest.approx(38.310)
@@ -183,7 +186,7 @@ def test_the_example_boundaries_are_accepted(location_endpoint):
     # The example in the endpoint's description and the dashboard's example.wkt, and the one shown in the dashboard.
     for parcel in ("POLYGON ((21.2 40.2, 21.3 40.3, 25.2 40.5, 23.1 36.1, 21.2 40.2))",
                    "POLYGON ((30 10, 40 40, 20 40, 10 20, 30 10))"):
-        location_endpoint.add_location_wkt(NewLocationWKT(coordinates=parcel), db=MagicMock())
+        location_endpoint.add_location_wkt(NewLocationWKT(coordinates=parcel), db=MagicMock(), account=ACCOUNT)
 
     assert location_endpoint.location.create.call_count == 2
 
@@ -195,7 +198,7 @@ def test_parcel_outside_europe_is_refused_with_a_hint_about_the_order(location_e
         # The Athens parcel written latitude first lands in Saudi Arabia, outside the elevation data.
         location_endpoint.add_location_wkt(
             NewLocationWKT(coordinates="POLYGON ((38.309 23.728, 38.309 23.730, 38.311 23.730, 38.309 23.728))"),
-            db=MagicMock())
+            db=MagicMock(), account=ACCOUNT)
 
     assert raised.value.status_code == 400
     assert "longitude first" in raised.value.detail

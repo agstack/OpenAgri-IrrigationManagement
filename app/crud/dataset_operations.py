@@ -1,6 +1,6 @@
 """Database operations on soil moisture readings, grouped in datasets by name."""
 
-from typing import Iterable, List
+from typing import Iterable, List, Optional
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -12,13 +12,14 @@ from schemas import Dataset as DatasetSchema
 
 class CrudDataset(CRUDBase[DatasetModel, DatasetSchema, dict]):
     """Soil moisture readings: save an upload, look up, list and delete datasets."""
-    def add_datasets(self, db: Session, readings: List[DatasetSchema]) -> int:
-        """Saves the readings of one upload in one transaction: either all of them are saved or none.
+    def add_datasets(self, db: Session, readings: List[DatasetSchema], owner: Optional[str] = None) -> int:
+        """Saves the readings of one upload, by `owner`, in one transaction: either all of them are saved or none.
 
         On a database error the session is rolled back and the SQLAlchemyError is raised again.
         """
         db.add_all([
-            DatasetModel(dataset_id=reading.dataset_id,
+            DatasetModel(owner=owner,
+                         dataset_id=reading.dataset_id,
                          date=reading.date,
                          soil_moisture_10=reading.soil_moisture_10,
                          soil_moisture_20=reading.soil_moisture_20,
@@ -37,6 +38,12 @@ class CrudDataset(CRUDBase[DatasetModel, DatasetSchema, dict]):
             db.rollback()
             raise
         return len(readings)
+
+    def owners(self, db: Session, dataset_ids: Iterable[str]) -> List[Optional[str]]:
+        """The accounts that uploaded readings to these datasets, each once (None for readings stored before
+        owners were kept); empty when none of the datasets exists."""
+        query = db.query(DatasetModel.owner).filter(DatasetModel.dataset_id.in_(list(dataset_ids))).distinct()
+        return [row.owner for row in query.all()]
 
     def existing_dataset_ids(self, db: Session, dataset_ids: Iterable[str]) -> List[str]:
         """Those of `dataset_ids` that already have readings."""

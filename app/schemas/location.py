@@ -1,6 +1,6 @@
 """Schemas of locations."""
 
-from typing import List
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -9,9 +9,10 @@ class NewLocationWKT(BaseModel):
     coordinates: str
 
 class LocationCreate(BaseModel):
-    """A location to store: latitude and longitude."""
+    """A location to store: latitude and longitude, and the account adding it."""
     latitude: float
     longitude: float
+    owner: Optional[str] = None
 
 class LocationUpdate(BaseModel):
     """A change to a location (none are changed; needed by the shared database operations)."""
@@ -24,6 +25,7 @@ class LocationDB(BaseModel):
     id: int
     latitude: float
     longitude: float
+    owner: Optional[str] = None
 
 class LocationsDB(BaseModel):
     """Every stored location."""

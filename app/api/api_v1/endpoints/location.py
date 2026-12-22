@@ -10,7 +10,7 @@ from shapely import errors, get_coordinates
 from shapely.validation import explain_validity
 from sqlalchemy.orm import Session
 
-from api.deps import get_jwt, get_db
+from api.deps import Account, get_account, get_jwt, get_db
 from core.config import settings
 from schemas import Message, LocationCreate, NewLocationWKT, LocationsDB, LocationDB
 from crud import location
@@ -51,7 +51,8 @@ def parcel_boundary_problem(
 @router.post("/parcel-wkt/", response_model=Message, dependencies=[Depends(get_jwt)])
 def add_location_wkt(
     location_information: NewLocationWKT,
-    db: Annotated[Session, Depends(get_db)]
+    db: Annotated[Session, Depends(get_db)],
+    account: Annotated[Account, Depends(get_account)]
 ) -> Message:
     """Add a new location based on parcel information (wkt format).
 
@@ -122,7 +123,8 @@ def add_location_wkt(
                    "are supported currently. Check that each point is longitude first, then latitude."
         )
 
-    created = location.create(db=db, obj_in=LocationCreate(latitude=float(c_latitude), longitude=float(c_longitude)))
+    created = location.create(db=db, obj_in=LocationCreate(latitude=float(c_latitude), longitude=float(c_longitude),
+                                                           owner=account.username))
     if created is None:
         raise HTTPException(
             status_code=500,
@@ -135,15 +137,25 @@ def add_location_wkt(
 @router.delete("/{location_id}/", response_model=Message, dependencies=[Depends(get_jwt)])
 def remove_location(
     location_id: int,
-    db: Annotated[Session, Depends(get_db)]
+    db: Annotated[Session, Depends(get_db)],
+    account: Annotated[Account, Depends(get_account)]
 ):
-    """Remove a location via ID (this also removes all recordings stored in database for this location)."""
+    """Remove a location via ID (this also removes all recordings stored in database for this location).
+
+    Only the account that added it, or a platform admin (403 otherwise).
+    """
     location_db = location.get(db=db, id=location_id)
 
     if location_db is None:
         raise HTTPException(
             status_code=400,
             detail="Location with ID:{} does not exist.".format(location_id)
+        )
+
+    if not account.may_change(location_db.owner):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the account that added this location, or a platform admin, can delete it."
         )
 
     if location.remove(db=db, id=location_id) is None:

@@ -42,7 +42,10 @@ class EToInputData(BaseModel):
 
 
 class EtoCreate(BaseModel):
-    """An ETo value to store for a location and day."""
+    """An ETo value to store for a location and day. NaN or infinity is refused: stored, it made the
+    calculations endpoint fail for good."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
     date: datetime.date
     value: float
 

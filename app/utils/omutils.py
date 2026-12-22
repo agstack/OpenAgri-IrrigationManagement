@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import math
 from datetime import timezone, timedelta
 from typing import Optional
 
@@ -79,6 +80,8 @@ def fetch_historical_eto_for_location(
 
                 if current_date in missing_dates:
                     py_eto_val = float(eto_value)
+                    if not math.isfinite(py_eto_val):
+                        continue  # a day Open-Meteo has no value for: left out, never stored
                     fetched_data_map[current_date] = py_eto_val
 
                     new_eto_records.append(

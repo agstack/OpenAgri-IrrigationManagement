@@ -150,7 +150,7 @@ For a more detailed view of the APIs, checkout [API.md](API.md). A running servi
 
 - **Upload Dataset**: Use `POST /api/v1/dataset/` to upload your soil moisture data: a JSON list of readings, each with `dataset_id` (the dataset's name), `date`, `soil_moisture_10` … `soil_moisture_60`, `rain`, `temperature` and `humidity`. Every value is required: soil moisture and humidity 0–100 %, rain 0 or more, temperature −90 to 70 °C. A name has 1 to 64 letters, digits, spaces, `_` or `-`, and can't be `weights`, `soil-types` or `soil-moisture`. If a dataset with that name already exists the upload gets 409 and nothing is saved; add `?append=true` to add the readings to it on purpose. A time with an offset is stored converted to UTC.
 
-- **Manage Your Data**: Use `GET /api/v1/dataset/` to list the names of all datasets. To fetch full dataset use `GET /api/v1/dataset/{dataset_id}/`, and for removing it use `DELETE /api/v1/dataset/{dataset_id}/`.
+- **Manage Your Data**: Use `GET /api/v1/dataset/` to list the names of all datasets. To fetch full dataset use `GET /api/v1/dataset/{dataset_id}/`, and for removing it use `DELETE /api/v1/dataset/{dataset_id}/`. Datasets and locations are shared by every account of the installation for reading; deleting one, or adding readings to a dataset, is for the account that uploaded it or a platform admin (403 otherwise). Data from before this was kept has no owner and stays open to every account, as it was. The depth weights (`POST /api/v1/dataset/weights/`) are one setting for the whole installation, not per account.
 
 - **Generate Analysis**: Call `GET /api/v1/dataset/{dataset_id}/analysis/` to get detailed soil moisture analysis from your uploaded dataset.
 

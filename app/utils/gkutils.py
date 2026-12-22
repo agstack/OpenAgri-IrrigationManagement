@@ -39,6 +39,24 @@ def gatekeeper_logout(
             detail="Error, gatekeeper returned a 500!"
         )
 
+def gatekeeper_account(token: str):
+    """What GateKeeper knows about the signed-in account (its /api/me/), or None when it can't say."""
+    try:
+        response = requests.get(
+            url=str(settings.GATEKEEPER_BASE_URL).strip("/") + "/api/me/",
+            headers={"Authorization": "Bearer {}".format(token)},
+            timeout=GATEKEEPER_TIMEOUT_SECONDS
+        )
+    except RequestException:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
 def check_token_for_validity(
         token: str,
         token_type: str

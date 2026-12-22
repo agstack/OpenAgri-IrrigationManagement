@@ -239,28 +239,34 @@ def calculate_eto_by_coordinates(
 @router.get("/fetch-and-store-eto/")
 def fetch_and_store_eto(
     location_id: int,
-    latitude: float,
-    longitude: float,
     from_date: datetime.date,
     to_date: datetime.date,
     db: Annotated[Session, Depends(deps.get_db)],
     access_token: Annotated[str, Depends(get_jwt)],
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
     crop: Optional[uuid.UUID] = None,
     stage: Optional[KcStage] = None,
     formatting: Literal["JSON", "JSON-LD"] = "JSON"
 ):
     """Returns a location's ETo for the requested days, fetching the days not stored yet from Open-Meteo.
 
-    The fetched days are stored for the next request. At most 366 days, up to today.
+    The weather is that of the stored location's own coordinates; `latitude` and `longitude` are accepted
+    for older callers and ignored. The fetched days are stored for the next request. At most 366 days,
+    up to today. 404 for a location that doesn't exist.
     """
     _check_weather_period(from_date, to_date)
+
+    location_db = crud.location.get(db=db, id=location_id)
+    if location_db is None:
+        raise HTTPException(status_code=404, detail="Location with ID:{} does not exist.".format(location_id))
 
     kc_value = _resolve_kc_value(access_token=access_token, crop=crop, stage=stage)
 
     response_json = fetch_historical_eto_for_location(
         location_id=location_id,
-        latitude=latitude,
-        longitude=longitude,
+        latitude=location_db.latitude,
+        longitude=location_db.longitude,
         from_date=from_date,
         to_date=to_date,
         db=db,

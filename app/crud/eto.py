@@ -27,7 +27,8 @@ class CrudEto(CRUDBase[Eto, EtoCreate, EtoUpdate]):
         )
 
     def batch_create(self, db: Session, obj_in: List[EtoCreate]) -> Optional[List[Eto]]:
-        """Saves many ETo values in one transaction, leaving out those of locations deleted meanwhile.
+        """Saves many ETo values in one transaction, leaving out those of locations deleted meanwhile and
+        the days a location already has (one row per location and day).
 
         None when the database refuses them.
         """
@@ -35,11 +36,13 @@ class CrudEto(CRUDBase[Eto, EtoCreate, EtoUpdate]):
 
         wanted = [x.location_id for x in obj_in]
         location_ids = [row[0] for row in db.query(Location.id).filter(Location.id.in_(wanted)).all()]
+        stored = set(db.query(Eto.location_id, Eto.date)
+                     .filter(Eto.location_id.in_(wanted), Eto.date.in_({x.date for x in obj_in})).all())
 
         for obj in obj_in:
             # continue instead of db.rollback() because if one locations is removed during the job, due to another
             # api call, doesn't mean the rest of the locations shouldn't have updated eto values
-            if obj.location_id not in location_ids:
+            if obj.location_id not in location_ids or (obj.location_id, obj.date) in stored:
                 continue
 
             obj_in_data = obj.model_dump()

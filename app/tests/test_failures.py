@@ -53,6 +53,7 @@ def client_for(router, db, prefix=""):
     app.include_router(router, prefix=prefix)
     app.dependency_overrides[deps.get_db] = lambda: db
     app.dependency_overrides[deps.get_jwt] = lambda: "token"
+    app.dependency_overrides[deps.get_account] = lambda: deps.Account(username="tester", token="token")
     return TestClient(app)
 
 
