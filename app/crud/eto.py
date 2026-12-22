@@ -16,28 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class CrudEto(CRUDBase[Eto, EtoCreate, EtoUpdate]):
-    """Stored ETo values: save one or many, and look them up for a period."""
-    def create(self, db: Session, obj_in: EtoCreate) -> Optional[Eto]:
-        """Saves one day's ETo; None when the location doesn't exist or the database refuses it."""
-        obj_in_data = obj_in.model_dump()
-
-        location_db = db.query(Location).filter(Location.id == obj_in.location_id).first()
-
-        if not location_db:
-            return None
-
-        db_obj = Eto(**obj_in_data)
-        db.add(db_obj)
-        try:
-            db.commit()
-        except SQLAlchemyError:
-            db.rollback()
-            logger.exception("Couldn't save the ETo of %s for location %s.", obj_in.date, obj_in.location_id)
-            return None
-        db.refresh(db_obj)
-
-        return db_obj
-
+    """Stored ETo values: save a batch, and look them up for a period."""
     def get_calculations(self, db: Session, from_date: datetime.date, to_date: datetime.date, location_id: int):
         """A location's stored ETo values from one day to another, both included, the latest first."""
         return (

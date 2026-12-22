@@ -5,7 +5,6 @@ from typing import Optional, Any, List
 from password_validator import PasswordValidator
 from pydantic import field_validator, AnyHttpUrl
 from pydantic_settings import BaseSettings
-from os import path
 
 # Built-in soil types: "soil_type": [field capacity, wilting point], both as shares of the soil volume
 # (m3/m3), the wilting point always below the field capacity. The texture classes use the class averages
@@ -38,7 +37,6 @@ class Settings(BaseSettings):
     """Every setting of the service; each can be set by an environment variable of the same name."""
     CORS_ORIGINS: List[AnyHttpUrl] | List[str] = ["*"]
 
-    PROJECT_ROOT: str = path.dirname(path.dirname(path.realpath(__file__)))
 
     POSTGRES_USER: str
     POSTGRES_PASSWORD: str
@@ -85,7 +83,6 @@ class Settings(BaseSettings):
     LOW_DOSE_THRESHOLD_MM: float = 5.0
     HIGH_DOSE_THRESHOLD_MM: float = 5.0
     RAIN_ZERO_TOLERANCE: float = 0.1
-    RAIN_GAP_TOLERANCE_HOURS: int = 3
 
     SM_IRRIGATION_JUMP_PCT: float = 3.0
     SM_GAUGE_BLACKOUT_DAYS: int = 2

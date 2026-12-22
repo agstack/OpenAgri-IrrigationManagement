@@ -1,7 +1,7 @@
-"""Database operations shared by the models: get, list, create, update and delete."""
+"""Database operations shared by the models: get, create and delete."""
 
 import logging
-from typing import Any, Dict, Generic, List, Optional, Type, TypeVar, Union
+from typing import Any, Generic, Optional, Type, TypeVar
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
-    """Create, read, update and delete for one model; a failed write is rolled back and logged."""
+    """Create, read and delete for one model; a failed write is rolled back and logged."""
     def __init__(self, model: Type[ModelType]):
         """CRUD object with default methods to Create, Read, Update, Delete (CRUD).
 
@@ -42,36 +42,12 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         """The row with this id, or None."""
         return db.query(self.model).filter(self.model.id == id).first()
 
-    def get_multi(
-        self, db: Session, skip: int = 0, limit: int = 100
-    ) -> List[ModelType]:
-        """Up to `limit` rows, after skipping `skip`."""
-        return db.query(self.model).offset(skip).limit(limit).all()
-
     def create(self, db: Session, obj_in: CreateSchemaType) -> Optional[ModelType]:
         """Saves a new row from a schema; None when the database refuses it."""
         obj_in_data = jsonable_encoder(obj_in)
         db_obj = self.model(**obj_in_data)  # type: ignore
         db.add(db_obj)
         if not self._commit(db, "save"):
-            return None
-        db.refresh(db_obj)
-        return db_obj
-
-    def update(
-        self,
-        db: Session,
-        db_obj: ModelType,
-        obj_in: Union[UpdateSchemaType, Dict[str, Any]]
-    ) -> Optional[ModelType]:
-        """Changes the given fields of a row; None when the database refuses it."""
-        obj_data = jsonable_encoder(db_obj)
-        update_data = obj_in if isinstance(obj_in, dict) else obj_in.model_dump(exclude_unset=True)
-        for field in obj_data:
-            if field in update_data:
-                setattr(db_obj, field, update_data[field])
-        db.add(db_obj)
-        if not self._commit(db, "update"):
             return None
         db.refresh(db_obj)
         return db_obj

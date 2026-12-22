@@ -68,7 +68,6 @@ These have no default in the code and must be set (`GATEKEEPER_BASE_URL` and `CO
 | `LOW_DOSE_THRESHOLD_MM` | `5` | Daily rain totals below this value are classified as low-dose irrigation events. |
 | `HIGH_DOSE_THRESHOLD_MM` | `5` | Daily rain totals at or above this value are classified as high-dose irrigation events. Combined with SM-response detection (see below) to catch gauge-missed events. Note that `.env.example` sets `15.0`, which replaces this default when copied. |
 | `RAIN_ZERO_TOLERANCE` | `0.1` | Rain readings at or below this value (mm) are treated as zero / no rain. |
-| `RAIN_GAP_TOLERANCE_HOURS` | `3` | Not used by the analysis at present: a rain event is a run of consecutive readings above `RAIN_ZERO_TOLERANCE`. |
 
 #### Field Capacity Settings
 
