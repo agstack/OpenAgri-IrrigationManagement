@@ -51,7 +51,7 @@ pytest==9.2.0
 pytest-dotenv==0.5.2
 python-dateutil==4.0.0
 python-dotenv==1.2.4
-python-multipart==0.0.36
+python-multipart==0.0.37
 pytz==2026.6
 PyYAML==6.0.5
 requests==2.34.2
@@ -60,7 +60,7 @@ retry-requests==2.0.0
 shapely==2.2.0
 six==1.17.0
 SQLAlchemy==2.1.10
-starlette==1.10.0
+starlette==1.11.0
 typing_extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6
