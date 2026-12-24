@@ -7,7 +7,7 @@ psycopg2==2.9.13 # PSQL driver
 pydantic-settings==2.16.4 # Pydantic settings options [donated to the python-org, not part of the main package anymore]
 PyJWT==2.15.1 # Instead of jose (has a CVE)
 ETo==1.1.2 # 1.1.0 calls numpy.in1d, which numpy 2.4 removed, so the nightly ETo job failed
-APScheduler==3.11.3
+APScheduler==3.11.4
 password-validator==1.0 # Enforceable rules for passwords
 passlib==1.9.6 # For password managment
 argon2_cffi==25.1.0 # Backend for Argon encryption
