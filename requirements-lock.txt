@@ -9,7 +9,7 @@ alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
-APScheduler==3.11.3
+APScheduler==3.11.4
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
 attrs==26.1.0
@@ -19,7 +19,7 @@ cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
 ETo==1.1.2
-fastapi==0.168.3
+fastapi==0.168.4
 flatbuffers==25.9.23
 greenlet==3.5.6
 h11==0.16.0
