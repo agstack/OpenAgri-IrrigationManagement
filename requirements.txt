@@ -1,4 +1,4 @@
-fastapi==0.168.3
+fastapi==0.168.4
 uvicorn[standard]==0.58.0 # ASGI server; FastAPI no longer installs it itself
 python-multipart==0.0.37 # Form data (the sign-in form without GateKeeper); FastAPI no longer installs it itself
 alembic==1.20.1 # DB migrations
@@ -7,7 +7,7 @@ psycopg2==2.9.13 # PSQL driver
 pydantic-settings==2.16.4 # Pydantic settings options [donated to the python-org, not part of the main package anymore]
 PyJWT==2.15.1 # Instead of jose (has a CVE)
 ETo==1.1.2 # 1.1.0 calls numpy.in1d, which numpy 2.4 removed, so the nightly ETo job failed
-APScheduler==3.11.3
+APScheduler==3.11.4
 password-validator==1.0 # Enforceable rules for passwords
 passlib==1.9.6 # For password managment
 argon2_cffi==25.1.0 # Backend for Argon encryption
